@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { defineConfig } from 'vite';
+import { createZipFromDirectory } from '../server/zip.ts';
 
 function createSolidPng(size: number, r: number, g: number, b: number): Buffer {
   const raw = Buffer.alloc((size * 4 + 1) * size);
@@ -101,6 +102,8 @@ export default defineConfig({
           host_permissions: [
             ...(rawManifest.host_permissions || []),
             'https://*.run.app/*',
+            'https://*.workers.dev/*',
+            'https://*.pages.dev/*',
             'http://localhost:3000/*',
           ],
           background: {
@@ -122,6 +125,15 @@ export default defineConfig({
         };
 
         fs.writeFileSync(path.join(distDir, 'manifest.json'), JSON.stringify(prodManifest, null, 2));
+
+        // Package zip into main web dist/ so Cloudflare Workers/Pages can serve it without runtime fs
+        const webDistDir = path.resolve(extRoot, '..', 'dist');
+        if (fs.existsSync(webDistDir)) {
+          fs.writeFileSync(
+            path.join(webDistDir, 'mailpulse-chrome-extension.zip'),
+            createZipFromDirectory(distDir),
+          );
+        }
       },
     },
   ],

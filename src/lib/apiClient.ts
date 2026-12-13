@@ -1,5 +1,18 @@
 import { auth } from './firebase.ts';
 
+export function getApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (typeof window !== 'undefined') return window.location.origin;
+  return '';
+}
+
+export function apiUrl(path: string): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (!configured) return path;
+  return `${configured}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 async function authHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
@@ -14,7 +27,7 @@ async function authHeaders(): Promise<Record<string, string>> {
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = await authHeaders();
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: {
       ...headers,

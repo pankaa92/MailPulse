@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Chrome, Copy, Download, ShieldAlert, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase.ts';
+import { apiUrl, getApiBaseUrl } from '../lib/apiClient.ts';
 import type { UserPreferencesData, UserProfileData } from '../types/api.ts';
 
 const PLANS = [
@@ -49,7 +50,7 @@ export function SettingsView({
     setExtNotice(null);
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/extension/download', {
+      const res = await fetch(apiUrl('/api/extension/download'), {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -76,7 +77,7 @@ export function SettingsView({
     if (!auth.currentUser) return;
     const token = await auth.currentUser.getIdToken();
     const payload = JSON.stringify({
-      apiBaseUrl: window.location.origin,
+      apiBaseUrl: getApiBaseUrl(),
       uid: auth.currentUser.uid,
       email: auth.currentUser.email,
       displayName: auth.currentUser.displayName || auth.currentUser.email,
