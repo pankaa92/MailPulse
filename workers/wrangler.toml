@@ -11,7 +11,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "mailpulse-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "64c8454d-a070-47f2-afbc-7845c8cf2bbd"
 migrations_dir = "migrations"
 
 [vars]
