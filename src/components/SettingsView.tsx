@@ -50,13 +50,29 @@ export function SettingsView({
     setExtNotice(null);
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch(apiUrl('/api/extension/download'), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        throw new Error('Extension bundle could not be downloaded.');
+      const tryFetchZip = async (endpoint: string, headers?: Record<string, string>): Promise<Blob | null> => {
+        const res = await fetch(endpoint, { headers });
+        if (!res.ok) return null;
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) return null;
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        const isZipMagic =
+          bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+        if (!isZipMagic) return null;
+        return new Blob([buf], { type: 'application/zip' });
+      };
+
+      const blob =
+        (await tryFetchZip(apiUrl('/api/extension/download'), { Authorization: `Bearer ${token}` })) ||
+        (await tryFetchZip('/mailpulse-chrome-extension.zip'));
+
+      if (!blob) {
+        throw new Error(
+          'Extension zip is not available on this host yet. Open your Cloudflare Worker URL or redeploy after running the build.',
+        );
       }
-      const blob = await res.blob();
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
