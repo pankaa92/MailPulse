@@ -1,0 +1,13 @@
+name = "mailpulse-api"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mailpulse-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+APP_URL = "https://mailpulse.pages.dev"
+FIREBASE_PROJECT_ID = "ordinal-semiotics-bc62s"

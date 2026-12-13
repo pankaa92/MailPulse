@@ -1,0 +1,6 @@
+{
+  "name": "MailPulse",
+  "description": "Smart email engagement tracking SaaS platform and Chrome extension for Gmail, Outlook Web, and Yahoo Mail with transparent open-signal estimation, link click analytics, and privacy-first controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

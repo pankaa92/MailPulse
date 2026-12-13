@@ -1,0 +1,222 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidEmailString(val) {
+      return val is string && val.size() >= 3 && val.size() <= 254 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'plan', 'privacyConsentAccepted', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'plan', 'privacyConsentAccepted', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.uid == request.auth.uid
+      && isValidEmailString(data.email)
+      && data.displayName is string
+      && data.displayName.size() >= 1
+      && data.displayName.size() <= 120
+      && data.plan in ['starter', 'pro', 'team']
+      && data.privacyConsentAccepted is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'globalTrackingEnabled', 'defaultComposeTracking',
+        'gmailEnabled', 'outlookEnabled', 'yahooEnabled',
+        'trackLinksByDefault', 'retentionDays', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'globalTrackingEnabled', 'defaultComposeTracking',
+        'gmailEnabled', 'outlookEnabled', 'yahooEnabled',
+        'trackLinksByDefault', 'retentionDays', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.userId == request.auth.uid
+      && data.globalTrackingEnabled is bool
+      && data.defaultComposeTracking is bool
+      && data.gmailEnabled is bool
+      && data.outlookEnabled is bool
+      && data.yahooEnabled is bool
+      && data.trackLinksByDefault is bool
+      && data.retentionDays is int
+      && data.retentionDays >= 7
+      && data.retentionDays <= 365
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationSettings(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'openNotifications', 'clickNotifications', 'issueNotifications',
+        'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'soundEnabled', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'openNotifications', 'clickNotifications', 'issueNotifications',
+        'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'soundEnabled', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.userId == request.auth.uid
+      && data.openNotifications is bool
+      && data.clickNotifications is bool
+      && data.issueNotifications is bool
+      && data.quietHoursEnabled is bool
+      && data.quietHoursStart is string
+      && data.quietHoursStart.size() == 5
+      && data.quietHoursStart.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+      && data.quietHoursEnd is string
+      && data.quietHoursEnd.size() == 5
+      && data.quietHoursEnd.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+      && data.soundEnabled is bool
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidConnectedAccount(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'provider', 'accountEmail', 'label', 'enabled', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'provider', 'accountEmail', 'label', 'enabled', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == userId
+      && data.userId == request.auth.uid
+      && data.provider in ['gmail', 'outlook', 'yahoo']
+      && isValidEmailString(data.accountEmail)
+      && data.label is string
+      && data.label.size() >= 1
+      && data.label.size() <= 80
+      && data.enabled is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'privacyConsentAccepted', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'updatedAt'])
+        );
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(prefId)
+          && prefId == 'default'
+          && isVerifiedOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(prefId)
+          && prefId == 'default'
+          && isVerifiedOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'globalTrackingEnabled', 'defaultComposeTracking',
+            'gmailEnabled', 'outlookEnabled', 'yahooEnabled',
+            'trackLinksByDefault', 'retentionDays', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(prefId) && isVerifiedOwner(userId);
+      }
+
+      match /notificationSettings/{settingId} {
+        allow get: if isValidId(userId) && isValidId(settingId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(settingId)
+          && settingId == 'default'
+          && isVerifiedOwner(userId)
+          && isValidNotificationSettings(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(settingId)
+          && settingId == 'default'
+          && isVerifiedOwner(userId)
+          && isValidNotificationSettings(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'openNotifications', 'clickNotifications', 'issueNotifications',
+            'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'soundEnabled', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(settingId) && isVerifiedOwner(userId);
+      }
+
+      match /connectedAccounts/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(accountId)
+          && isVerifiedOwner(userId)
+          && isValidConnectedAccount(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(accountId)
+          && isVerifiedOwner(userId)
+          && isValidConnectedAccount(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().provider == existing().provider
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['accountEmail', 'label', 'enabled', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(accountId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}
