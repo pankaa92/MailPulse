@@ -18,6 +18,32 @@ export async function registerTrackedEmail(
     throw new Error('Tracking is disabled for this message.');
   }
 
+  if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    const result = await new Promise<{ ok: boolean; data?: CreateTrackingResponse; error?: string }>(
+      (resolve, reject) => {
+        chrome.runtime.sendMessage(
+          { type: 'MAILPULSE_CREATE_TRACKED_EMAIL', payload },
+          (response: { ok: boolean; data?: CreateTrackingResponse; error?: string } | undefined) => {
+            if (chrome.runtime.lastError) {
+              reject(new Error(chrome.runtime.lastError.message || 'Extension background worker unavailable.'));
+              return;
+            }
+            if (!response) {
+              reject(new Error('No response from MailPulse background worker. Reload the extension or Gmail tab.'));
+              return;
+            }
+            resolve(response);
+          },
+        );
+      },
+    );
+
+    if (!result.ok || !result.data) {
+      throw new Error(result.error || 'Tracking registration failed.');
+    }
+    return result.data;
+  }
+
   const auth = await getStoredAuth();
   if (!auth) {
     throw new Error('Sign in to MailPulse to track emails.');

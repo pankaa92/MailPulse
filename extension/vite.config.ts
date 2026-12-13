@@ -104,6 +104,7 @@ export default defineConfig({
             'https://*.run.app/*',
             'https://*.workers.dev/*',
             'https://*.pages.dev/*',
+            'https://securetoken.googleapis.com/*',
             'http://localhost:3000/*',
           ],
           background: {

@@ -56,15 +56,19 @@ export function SettingsApp() {
         email?: string;
         displayName?: string;
         idToken?: string;
+        refreshToken?: string;
+        apiKey?: string;
       };
       if (!parsed.idToken || !parsed.uid || !parsed.email) {
         setConnectStatus('Invalid connection code. Copy it from MailPulse Dashboard > Settings.');
         return;
       }
       const targetUrl = (parsed.apiBaseUrl || urlDraft).replace(/\/+$/, '');
-      const valid = await verifyExtensionSession(targetUrl, parsed.idToken);
-      if (!valid) {
-        setConnectStatus('Session verification failed or token expired. Copy a fresh connection code from the dashboard.');
+      const check = await verifyExtensionSession(targetUrl, parsed.idToken);
+      if (!check.ok) {
+        setConnectStatus(
+          check.error || 'Session verification failed or token expired. Copy a fresh connection code from the dashboard.',
+        );
         return;
       }
       setApiBaseUrl(targetUrl);
@@ -73,10 +77,12 @@ export function SettingsApp() {
         email: parsed.email,
         displayName: parsed.displayName || parsed.email,
         idToken: parsed.idToken,
+        refreshToken: parsed.refreshToken,
+        apiKey: parsed.apiKey,
       });
       await hydrateFromStorage();
       setTokenBundleInput('');
-      setConnectStatus(`Connected as ${parsed.email}.`);
+      setConnectStatus(`Connected as ${parsed.email} (${targetUrl}).`);
     } catch {
       setConnectStatus('Could not parse connection code. Paste the full JSON copied from Dashboard Settings.');
     }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Chrome, Copy, Download, ShieldAlert, Trash2 } from 'lucide-react';
-import { auth } from '../lib/firebase.ts';
+import { auth, firebaseApiKey } from '../lib/firebase.ts';
 import { apiUrl, getApiBaseUrl } from '../lib/apiClient.ts';
 import type { UserPreferencesData, UserProfileData } from '../types/api.ts';
 
@@ -82,6 +82,8 @@ export function SettingsView({
       email: auth.currentUser.email,
       displayName: auth.currentUser.displayName || auth.currentUser.email,
       idToken: token,
+      refreshToken: auth.currentUser.refreshToken,
+      apiKey: firebaseApiKey,
     });
     await navigator.clipboard.writeText(payload);
     setExtNotice('Connection code copied. Paste it inside the MailPulse extension Settings page.');

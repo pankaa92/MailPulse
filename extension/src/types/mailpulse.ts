@@ -5,6 +5,8 @@ export interface ExtensionUser {
   email: string;
   displayName: string;
   idToken: string;
+  refreshToken?: string;
+  apiKey?: string;
 }
 
 export interface ProviderToggles {
