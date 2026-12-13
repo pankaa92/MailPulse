@@ -67,11 +67,12 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashb
 ];
 
 function DashboardShell() {
-  const { user, authReady, backendVerified, resendVerification, logout, deleteAccount } = useAuth();
+  const { user, authReady, backendVerified, backendError, retryBackendSync, resendVerification, logout, deleteAccount } = useAuth();
   const [section, setSection] = useState<NavSection>('overview');
   const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [popupOpen, setPopupOpen] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
 
   const [days, setDays] = useState(30);
   const [search, setSearch] = useState('');
@@ -92,8 +93,12 @@ function DashboardShell() {
   const [verificationSent, setVerificationSent] = useState(false);
 
   const refreshData = useCallback(async () => {
-    if (!user || !backendVerified) return;
+    if (!user || !backendVerified) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setDataError(null);
     try {
       const qs = new URLSearchParams({
         days: String(days),
@@ -130,6 +135,7 @@ function DashboardShell() {
       setAccounts(settings.accounts);
     } catch (err) {
       console.error('Failed to load dashboard data:', err);
+      setDataError(err instanceof Error ? err.message : 'Failed to load dashboard data.');
     } finally {
       setLoading(false);
     }
@@ -337,6 +343,19 @@ function DashboardShell() {
               className="px-3 py-1 rounded bg-amber-800/50 hover:bg-amber-800 text-amber-100 font-medium"
             >
               {verificationSent ? 'Verification Email Sent' : 'Resend Verification'}
+            </button>
+          </div>
+        )}
+
+        {(backendError || dataError) && (
+          <div className="mx-6 mt-4 p-3.5 rounded-lg bg-red-950/50 border border-red-700/50 flex flex-wrap items-center justify-between gap-3 text-xs text-red-200">
+            <span>{backendError || dataError}</span>
+            <button
+              type="button"
+              onClick={() => void (backendError ? retryBackendSync() : refreshData())}
+              className="px-3 py-1 rounded bg-red-800/60 hover:bg-red-800 text-red-100 font-medium"
+            >
+              Retry Connection
             </button>
           </div>
         )}

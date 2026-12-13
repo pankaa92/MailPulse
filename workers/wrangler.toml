@@ -15,5 +15,5 @@ database_id = "64c8454d-a070-47f2-afbc-7845c8cf2bbd"
 migrations_dir = "migrations"
 
 [vars]
-APP_URL = "https://mailpulse.pages.dev"
+APP_URL = "https://yourmailpulse.pages.dev"
 FIREBASE_PROJECT_ID = "ordinal-semiotics-bc62s"

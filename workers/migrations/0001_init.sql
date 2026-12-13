@@ -1,8 +1,6 @@
 -- MailPulse Cloudflare D1 / SQLite Relational Schema
 -- Migration 0001_init.sql
 
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,

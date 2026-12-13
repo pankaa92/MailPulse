@@ -25,6 +25,8 @@ interface AuthContextValue {
   user: User | null;
   authReady: boolean;
   backendVerified: boolean;
+  backendError: string | null;
+  retryBackendSync: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
@@ -36,12 +38,17 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-async function syncUserToFirestoreAndBackend(firebaseUser: User): Promise<boolean> {
+async function syncUserToFirestoreAndBackend(
+  firebaseUser: User,
+): Promise<{ ok: boolean; error: string | null }> {
   try {
     await apiFetch('/api/auth/verify', { method: 'POST' });
   } catch (err) {
     console.error('Backend token verification warning:', err);
-    return false;
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to reach MailPulse API backend.',
+    };
   }
 
   // Strictly enforce verified email before writing to Firestore (per security rules)
@@ -98,27 +105,40 @@ async function syncUserToFirestoreAndBackend(firebaseUser: User): Promise<boolea
     }
   }
 
-  return true;
+  return { ok: true, error: null };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [backendVerified, setBackendVerified] = useState(false);
+  const [backendError, setBackendError] = useState<string | null>(null);
+
+  const runSync = async (nextUser: User) => {
+    const result = await syncUserToFirestoreAndBackend(nextUser);
+    setBackendVerified(result.ok);
+    setBackendError(result.error);
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
-        const ok = await syncUserToFirestoreAndBackend(nextUser);
-        setBackendVerified(ok);
+        await runSync(nextUser);
       } else {
         setBackendVerified(false);
+        setBackendError(null);
       }
       setAuthReady(true);
     });
     return unsubscribe;
   }, []);
+
+  const retryBackendSync = async () => {
+    if (auth.currentUser) {
+      await runSync(auth.currentUser);
+    }
+  };
 
   const signInWithGoogle = async () => {
     await signInWithPopup(auth, googleProvider);
@@ -162,6 +182,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         authReady,
         backendVerified,
+        backendError,
+        retryBackendSync,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
