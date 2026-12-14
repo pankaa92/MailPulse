@@ -41,6 +41,7 @@ export interface StatusMetadata {
   label: string;
   shortLabel: string;
   color: string;
+  textColor?: string;
   accentBg: string;
   summary: string;
   disclaimer: string;
@@ -69,8 +70,9 @@ export const STATUS_METADATA: Record<CanonicalEmailStatus, StatusMetadata> = {
     status: 'open_signal_detected',
     label: 'Open Signal Detected',
     shortLabel: 'Open Signal',
-    color: '#10B981',
-    accentBg: 'rgba(16, 185, 129, 0.16)',
+    color: '#2563EB',
+    textColor: '#60A5FA',
+    accentBg: 'rgba(37, 99, 235, 0.18)',
     summary: 'An email open tracking pixel request was detected.',
     disclaimer:
       'An image request indicates a tracking pixel fetch and does not prove a human read the email (may reflect mail proxies or prefetchers).',

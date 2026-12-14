@@ -390,7 +390,7 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
                         ) : isProxy ? (
                           <Bot className="w-4 h-4 text-amber-400" />
                         ) : (
-                          <Radio className="w-4 h-4 text-emerald-400" />
+                          <Radio className="w-4 h-4 text-blue-500" />
                         )}
                       </div>
                       <div className="min-w-0">

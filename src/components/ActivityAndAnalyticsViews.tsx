@@ -43,7 +43,7 @@ export function OpenActivityView({
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-xl bg-[#0D1322] border border-slate-800/90">
           <div className="text-xs text-slate-400">Estimated Human Signals</div>
-          <div className="text-2xl font-semibold tabular-nums text-emerald-400 mt-1">
+          <div className="text-2xl font-semibold tabular-nums text-blue-400 mt-1">
             {estimatedHuman}
           </div>
           <div className="text-xs text-slate-500 mt-1">Direct image fetches without proxy markers</div>
@@ -105,7 +105,7 @@ export function OpenActivityView({
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right">
-                      <div className={`text-xs font-medium ${isProxy ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      <div className={`text-xs font-medium ${isProxy ? 'text-amber-300' : evt.event_type === 'read_receipt' ? 'text-slate-300' : 'text-blue-400'}`}>
                         {evt.event_type === 'read_receipt'
                           ? 'Confirmed Receipt'
                           : isProxy
@@ -151,13 +151,13 @@ export function LinkClicksView({
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 rounded-xl bg-[#0D1322] border border-slate-800/90">
           <div className="text-xs text-slate-400">Total Click Events</div>
-          <div className="text-2xl font-semibold tabular-nums text-blue-400 mt-1">
+          <div className="text-2xl font-semibold tabular-nums text-purple-400 mt-1">
             {clickEvents.length}
           </div>
         </div>
         <div className="p-5 rounded-xl bg-[#0D1322] border border-slate-800/90">
           <div className="text-xs text-slate-400">Estimated Human Clicks</div>
-          <div className="text-2xl font-semibold tabular-nums text-emerald-400 mt-1">
+          <div className="text-2xl font-semibold tabular-nums text-purple-300 mt-1">
             {clickEvents.length - scannerClicks}
           </div>
         </div>
@@ -271,8 +271,8 @@ export function AnalyticsView({
                   fontSize: '12px',
                 }}
               />
-              <Line type="monotone" dataKey="openSignals" name="Pixel Requests" stroke="#8B5CF6" strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="linkClicks" name="Link Clicks" stroke="#3B82F6" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="openSignals" name="Pixel Requests" stroke="#2563EB" strokeWidth={2} dot={false} />
+              <Line type="monotone" dataKey="linkClicks" name="Link Clicks" stroke="#A855F7" strokeWidth={2} dot={false} />
               <Line type="monotone" dataKey="automatedSignals" name="Proxy / Automated" stroke="#F59E0B" strokeWidth={2} dot={false} />
             </LineChart>
           </ResponsiveContainer>
@@ -298,9 +298,9 @@ export function AnalyticsView({
                   fontSize: '12px',
                 }}
               />
-              <Bar dataKey="totalEmails" name="Tracked Emails" fill="#6366F1" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="openSignals" name="Open Signals" fill="#10B981" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="linkClicks" name="Link Clicks" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="totalEmails" name="Tracked Emails" fill="#64748B" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="openSignals" name="Open Signals" fill="#2563EB" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="linkClicks" name="Link Clicks" fill="#A855F7" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

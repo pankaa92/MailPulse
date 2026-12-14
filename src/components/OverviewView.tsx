@@ -79,13 +79,13 @@ export function OverviewView({
       label: 'Emails with Open Signals',
       value: overview?.emailsWithOpenSignals ?? 0,
       sub: `${overview?.today.opens_today ?? 0} pixel events today`,
-      accent: 'text-emerald-400',
+      accent: 'text-blue-400',
     },
     {
       label: 'Emails with Click Activity',
       value: overview?.emailsWithClickActivity ?? 0,
       sub: `${overview?.today.clicks_today ?? 0} link clicks today`,
-      accent: 'text-blue-400',
+      accent: 'text-purple-400',
     },
     {
       label: 'No Open Signal Detected',
@@ -204,12 +204,12 @@ export function OverviewView({
               <AreaChart data={daily} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
                 <defs>
                   <linearGradient id="mpOpenGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#8B5CF6" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#2563EB" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#2563EB" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="mpClickGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#A855F7" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#A855F7" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
@@ -231,7 +231,7 @@ export function OverviewView({
                   type="monotone"
                   dataKey="openSignals"
                   name="Open Signals"
-                  stroke="#8B5CF6"
+                  stroke="#2563EB"
                   strokeWidth={2}
                   fill="url(#mpOpenGrad)"
                 />
@@ -239,7 +239,7 @@ export function OverviewView({
                   type="monotone"
                   dataKey="linkClicks"
                   name="Link Clicks"
-                  stroke="#3B82F6"
+                  stroke="#A855F7"
                   strokeWidth={2}
                   fill="url(#mpClickGrad)"
                 />
@@ -247,7 +247,7 @@ export function OverviewView({
                   type="monotone"
                   dataKey="trackedEmails"
                   name="Tracked Sent"
-                  stroke="#10B981"
+                  stroke="#94A3B8"
                   strokeWidth={1.5}
                   fillOpacity={0}
                 />
@@ -275,9 +275,9 @@ export function OverviewView({
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="totalEmails" name="Tracked Emails" fill="#6366F1" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="openSignals" name="Open Signals" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="linkClicks" name="Link Clicks" fill="#3B82F6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="totalEmails" name="Tracked Emails" fill="#64748B" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="openSignals" name="Open Signals" fill="#2563EB" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="linkClicks" name="Link Clicks" fill="#A855F7" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

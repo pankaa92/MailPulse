@@ -106,3 +106,10 @@ test('formatTooltipText includes accuracy disclaimers and proxy/human signal cou
   const sentTooltip = formatTooltipText({ status: 'sent' });
   assert.match(sentTooltip.fullText, /Sending does not confirm recipient delivery/i);
 });
+
+test('STATUS_METADATA maps sent/delivery to grey, open signal to dark blue, and link click to purple', () => {
+  assert.equal(STATUS_METADATA.sent.color, '#94A3B8');
+  assert.equal(STATUS_METADATA.delivery_confirmed.color, '#94A3B8');
+  assert.equal(STATUS_METADATA.open_signal_detected.color, '#2563EB');
+  assert.equal(STATUS_METADATA.link_clicked.color, '#A855F7');
+});

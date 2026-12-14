@@ -87,7 +87,7 @@ export function ExtensionPopupModal({
           </div>
           <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800">
             <div className="text-[11px] text-slate-400">Opens</div>
-            <div className="text-lg font-semibold tabular-nums text-emerald-400">
+            <div className="text-lg font-semibold tabular-nums text-blue-400">
               {overview?.today.opens_today ?? 0}
             </div>
           </div>

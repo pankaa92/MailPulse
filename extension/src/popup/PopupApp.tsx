@@ -125,7 +125,7 @@ export function PopupApp() {
         </div>
         <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800">
           <div className="text-[11px] text-slate-400">Open Signals</div>
-          <div className="text-lg font-semibold tabular-nums text-emerald-400">{today.opensToday}</div>
+          <div className="text-lg font-semibold tabular-nums text-blue-400">{today.opensToday}</div>
         </div>
         <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800">
           <div className="text-[11px] text-slate-400">Link Clicks</div>

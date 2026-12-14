@@ -60,7 +60,7 @@ export function StatusGlyph({
   }
 
   if (status === 'delivery_confirmed' || status === 'open_signal_detected') {
-    // WhatsApp-inspired overlapping double tick (grey = delivery_confirmed, green = open_signal_detected)
+    // WhatsApp-inspired overlapping double tick (grey = delivery_confirmed, dark blue = open_signal_detected)
     return (
       <svg
         width={Math.round(size * 1.25)}
@@ -191,7 +191,7 @@ export function EmailStatusIndicator({
   const labelStyle: CSSProperties = {
     fontSize: `${dims.font}px`,
     fontWeight: 600,
-    color: meta.color,
+    color: meta.textColor || meta.color,
     lineHeight: 1.2,
     whiteSpace: 'nowrap',
   };
@@ -240,7 +240,7 @@ export function EmailStatusIndicator({
               alignItems: 'center',
               gap: '6px',
               fontWeight: 600,
-              color: meta.color,
+              color: meta.textColor || meta.color,
               marginBottom: '4px',
               fontSize: '12px',
             }}
