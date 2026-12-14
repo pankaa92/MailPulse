@@ -2,11 +2,27 @@ export type EmailProvider = 'gmail' | 'outlook' | 'yahoo';
 
 export type TrackingStatus =
   | 'Sent'
+  | 'Delivery Confirmed'
   | 'Open Signal Detected'
   | 'Link Clicked'
   | 'No Open Signal'
   | 'Tracking Unavailable'
   | 'Bounced';
+
+export interface RecipientRecord {
+  id: string;
+  email_id: string;
+  recipient_email: string;
+  first_open_at: string | null;
+  last_open_at: string | null;
+  raw_image_requests: number;
+  automated_requests: number;
+  estimated_human_opens: number;
+  click_count: number;
+  read_receipt_confirmed_at: string | null;
+  delivery_source?: string | null;
+  bounced_at?: string | null;
+}
 
 export interface TrackedEmailSummary {
   id: string;
@@ -24,19 +40,10 @@ export interface TrackedEmailSummary {
   automated_requests: number;
   estimated_human_opens: number;
   click_events: number;
-}
-
-export interface RecipientRecord {
-  id: string;
-  email_id: string;
-  recipient_email: string;
-  first_open_at: string | null;
-  last_open_at: string | null;
-  raw_image_requests: number;
-  automated_requests: number;
-  estimated_human_opens: number;
-  click_count: number;
-  read_receipt_confirmed_at: string | null;
+  delivery_confirmed_count?: number;
+  bounce_count?: number;
+  delivery_source?: string | null;
+  recipients?: RecipientRecord[];
 }
 
 export interface TrackingLinkRecord {

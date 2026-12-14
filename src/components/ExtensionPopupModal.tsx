@@ -1,17 +1,34 @@
 import { X } from 'lucide-react';
+import {
+  deriveEmailStatus,
+  deriveRecipientStatus,
+  type CanonicalEmailStatus,
+} from '../../shared/emailStatus.ts';
+import { EmailStatusIndicator } from './EmailStatusIndicator.tsx';
 import type {
   AnalyticsOverview,
+  TrackedEmailSummary,
   TrackingEventRecord,
   UserPreferencesData,
 } from '../types/api.ts';
+
+function mapEventStatus(eventType: string): CanonicalEmailStatus {
+  if (eventType === 'link_click') return 'link_clicked';
+  if (eventType === 'read_receipt') return 'delivery_confirmed';
+  if (eventType === 'bounce') return 'bounced';
+  if (eventType === 'tracking_issue') return 'tracking_unavailable';
+  return 'open_signal_detected';
+}
 
 export function ExtensionPopupModal({
   open,
   userEmail,
   overview,
   preferences,
+  emails,
   recentEvents,
   onTogglePreference,
+  onSelectEmail,
   onNavigate,
   onClose,
 }: {
@@ -19,8 +36,10 @@ export function ExtensionPopupModal({
   userEmail: string;
   overview: AnalyticsOverview | null;
   preferences: UserPreferencesData | null;
+  emails: TrackedEmailSummary[];
   recentEvents: TrackingEventRecord[];
   onTogglePreference: (key: string, value: boolean) => Promise<void>;
+  onSelectEmail?: (emailId: string) => void;
   onNavigate: (tab: 'overview' | 'settings') => void;
   onClose: () => void;
 }) {
@@ -37,7 +56,7 @@ export function ExtensionPopupModal({
     <div className="fixed inset-0 z-50 bg-black/60 flex items-start justify-end p-4 sm:p-6" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[360px] rounded-2xl bg-[#070B14] border border-slate-700/80 shadow-2xl p-4 space-y-4 mt-10"
+        className="w-full max-w-[370px] rounded-2xl bg-[#070B14] border border-slate-700/80 shadow-2xl p-4 space-y-3.5 mt-10"
       >
         <div className="flex items-center justify-between pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -68,13 +87,13 @@ export function ExtensionPopupModal({
           </div>
           <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800">
             <div className="text-[11px] text-slate-400">Opens</div>
-            <div className="text-lg font-semibold tabular-nums text-violet-300">
+            <div className="text-lg font-semibold tabular-nums text-emerald-400">
               {overview?.today.opens_today ?? 0}
             </div>
           </div>
           <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800">
             <div className="text-[11px] text-slate-400">Clicks</div>
-            <div className="text-lg font-semibold tabular-nums text-blue-300">
+            <div className="text-lg font-semibold tabular-nums text-purple-400">
               {overview?.today.clicks_today ?? 0}
             </div>
           </div>
@@ -100,19 +119,115 @@ export function ExtensionPopupModal({
         </div>
 
         <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-400">Tracked Emails</span>
+            <span className="text-[10px] text-slate-500">Hover ticks for details</span>
+          </div>
+          {emails.length === 0 ? (
+            <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800 text-xs text-slate-500">
+              No tracked emails yet.
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+              {emails.slice(0, 5).map((email) => {
+                const status = deriveEmailStatus(email);
+                const recipients = email.recipients || [];
+                return (
+                  <div
+                    key={email.id}
+                    onClick={() => {
+                      if (onSelectEmail) {
+                        onSelectEmail(email.id);
+                        onClose();
+                      }
+                    }}
+                    className="p-2 rounded-lg bg-[#0D1322] border border-slate-800 hover:border-slate-700 text-xs space-y-1 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-medium text-slate-200 truncate">{email.subject}</div>
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <EmailStatusIndicator
+                          status={status}
+                          size="sm"
+                          automatedCount={email.automated_requests}
+                          estimatedHumanCount={email.estimated_human_opens}
+                          clickCount={email.click_events}
+                          lastEventAt={email.last_open_at || email.sent_at}
+                          deliverySource={email.delivery_source}
+                          recipients={recipients}
+                          emailMeta={{
+                            tracking_enabled: email.tracking_enabled,
+                            revoked_at: email.revoked_at,
+                            status: email.status,
+                          }}
+                          tooltipSide="bottom"
+                        />
+                      </div>
+                    </div>
+                    {recipients.length > 1 ? (
+                      <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                        {recipients.slice(0, 3).map((rec) => (
+                          <span key={rec.id} className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                            <EmailStatusIndicator
+                              status={deriveRecipientStatus(rec, {
+                                tracking_enabled: email.tracking_enabled,
+                                revoked_at: email.revoked_at,
+                                status: email.status,
+                              })}
+                              size="sm"
+                              recipientEmail={rec.recipient_email}
+                              automatedCount={rec.automated_requests}
+                              estimatedHumanCount={rec.estimated_human_opens}
+                              clickCount={rec.click_count}
+                              lastEventAt={rec.last_open_at || rec.read_receipt_confirmed_at || rec.bounced_at}
+                              deliverySource={rec.delivery_source}
+                            />
+                            <span className="truncate max-w-[90px]">{rec.recipient_email.split('@')[0]}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-400 truncate">
+                        {email.recipients_csv || 'Recipient'} · <span className="capitalize">{email.provider}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
           <div className="text-xs font-medium text-slate-400">Recent Activity</div>
           {recentEvents.length === 0 ? (
-            <div className="p-3 rounded-lg bg-[#0D1322] border border-slate-800 text-xs text-slate-500">
+            <div className="p-2.5 rounded-lg bg-[#0D1322] border border-slate-800 text-xs text-slate-500">
               No engagement signals detected yet today.
             </div>
           ) : (
-            <div className="space-y-1.5 max-h-32 overflow-y-auto">
+            <div className="space-y-1.5 max-h-28 overflow-y-auto pr-0.5">
               {recentEvents.slice(0, 3).map((evt) => (
-                <div key={evt.id} className="p-2 rounded-lg bg-[#0D1322] border border-slate-800 text-xs">
-                  <div className="font-medium text-slate-200 truncate">{evt.subject || 'Email'}</div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    {evt.event_type === 'link_click' ? 'Link click' : 'Open signal'} · {evt.recipient_email}
+                <div key={evt.id} className="p-2 rounded-lg bg-[#0D1322] border border-slate-800 text-xs flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-200 truncate">{evt.subject || 'Email'}</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {evt.event_type === 'link_click'
+                        ? 'Link click'
+                        : evt.event_type === 'bounce'
+                          ? 'Bounced'
+                          : evt.event_type === 'read_receipt'
+                            ? 'Confirmed receipt'
+                            : 'Open signal'}{' '}
+                      · {evt.recipient_email}
+                    </div>
                   </div>
+                  <EmailStatusIndicator
+                    status={mapEventStatus(evt.event_type)}
+                    size="sm"
+                    recipientEmail={evt.recipient_email}
+                    lastEventAt={evt.event_timestamp}
+                    deliverySource={evt.proxy_provider}
+                  />
                 </div>
               ))}
             </div>

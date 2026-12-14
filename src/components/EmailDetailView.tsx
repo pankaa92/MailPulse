@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bot,
   CheckCircle2,
@@ -10,6 +11,8 @@ import {
   ShieldOff,
   Trash2,
 } from 'lucide-react';
+import { deriveEmailStatus, deriveRecipientStatus } from '../../shared/emailStatus.ts';
+import { EmailStatusIndicator } from './EmailStatusIndicator.tsx';
 import { apiFetch } from '../lib/apiClient.ts';
 import type {
   RecipientRecord,
@@ -61,10 +64,41 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
     void loadDetail();
   }, [loadDetail]);
 
-  const handleRecordReadReceipt = async () => {
+  const handleConfirmDelivery = async (recipientId?: string) => {
     setActionBusy(true);
     try {
-      await apiFetch(`/api/emails/${emailId}/read-receipt`, { method: 'POST' });
+      await apiFetch(`/api/emails/${emailId}/delivery-confirm`, {
+        method: 'POST',
+        body: JSON.stringify(recipientId ? { recipientId } : {}),
+      });
+      await loadDetail();
+      onUpdated();
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRecordReadReceipt = async (recipientId?: string) => {
+    setActionBusy(true);
+    try {
+      await apiFetch(`/api/emails/${emailId}/read-receipt`, {
+        method: 'POST',
+        body: JSON.stringify(recipientId ? { recipientId } : {}),
+      });
+      await loadDetail();
+      onUpdated();
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRecordBounce = async (recipientId?: string) => {
+    setActionBusy(true);
+    try {
+      await apiFetch(`/api/emails/${emailId}/bounce`, {
+        method: 'POST',
+        body: JSON.stringify(recipientId ? { recipientId } : {}),
+      });
       await loadDetail();
       onUpdated();
     } finally {
@@ -117,7 +151,16 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
   const primaryRecipient = detail.recipients[0];
   const totalImageRequests = detail.recipients.reduce((acc, r) => acc + r.raw_image_requests, 0);
   const totalAutomated = detail.recipients.reduce((acc, r) => acc + r.automated_requests, 0);
+  const totalHuman = detail.recipients.reduce((acc, r) => acc + r.estimated_human_opens, 0);
   const totalClicks = detail.recipients.reduce((acc, r) => acc + r.click_count, 0);
+  const overallStatus = deriveEmailStatus({
+    ...detail.email,
+    raw_image_requests: totalImageRequests,
+    automated_requests: totalAutomated,
+    estimated_human_opens: totalHuman,
+    click_events: totalClicks,
+    recipients: detail.recipients,
+  });
 
   return (
     <div className="space-y-6">
@@ -135,7 +178,15 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
           <button
             type="button"
             disabled={actionBusy}
-            onClick={handleRecordReadReceipt}
+            onClick={() => void handleConfirmDelivery()}
+            className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors"
+          >
+            Confirm Delivery (DSN)
+          </button>
+          <button
+            type="button"
+            disabled={actionBusy}
+            onClick={() => void handleRecordReadReceipt()}
             className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition-colors"
           >
             Log Returned Read Receipt
@@ -175,14 +226,22 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
             </div>
             <h1 className="text-xl font-semibold text-white">{detail.email.subject}</h1>
             <div className="text-sm text-slate-300">
-              Recipient: {detail.recipients.map((r) => r.recipient_email).join(', ')}
+              Recipients ({detail.recipients.length}): {detail.recipients.map((r) => r.recipient_email).join(', ')}
             </div>
           </div>
-          <div className="text-right">
+          <div className="text-right space-y-1">
             <div className="text-xs text-slate-400">Tracking Status</div>
-            <div className="text-sm font-semibold text-violet-300 mt-0.5">
-              {detail.email.revoked_at ? 'Revoked' : detail.email.status}
-            </div>
+            <EmailStatusIndicator
+              status={overallStatus}
+              size="lg"
+              showLabel
+              automatedCount={totalAutomated}
+              estimatedHumanCount={totalHuman}
+              clickCount={totalClicks}
+              lastEventAt={primaryRecipient?.last_open_at || detail.email.sent_at}
+              recipients={detail.recipients}
+              emailMeta={detail.email}
+            />
           </div>
         </div>
 
@@ -213,8 +272,88 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
           </div>
           <div>
             <div className="text-xs text-slate-400">Link Clicks</div>
-            <div className="text-lg font-mono tabular-nums text-blue-300 mt-0.5">{totalClicks}</div>
+            <div className="text-lg font-mono tabular-nums text-purple-300 mt-0.5">{totalClicks}</div>
           </div>
+        </div>
+      </section>
+
+      <section className="p-6 rounded-xl bg-[#0D1322] border border-slate-800/90 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">Recipients Status Breakdown</h2>
+            <p className="text-xs text-slate-400">
+              Each recipient is tracked independently with distinct pixel, click, delivery confirmation, and bounce records.
+            </p>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-800/70">
+          {detail.recipients.map((rec) => {
+            const recStatus = deriveRecipientStatus(rec, detail.email);
+            return (
+              <div
+                key={rec.id}
+                className="py-3.5 flex flex-wrap items-center justify-between gap-4"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm font-medium text-white">{rec.recipient_email}</span>
+                    <EmailStatusIndicator
+                      status={recStatus}
+                      size="md"
+                      showLabel
+                      recipientEmail={rec.recipient_email}
+                      automatedCount={rec.automated_requests}
+                      estimatedHumanCount={rec.estimated_human_opens}
+                      clickCount={rec.click_count}
+                      lastEventAt={rec.last_open_at || rec.read_receipt_confirmed_at || rec.bounced_at}
+                      deliverySource={rec.delivery_source}
+                      emailMeta={detail.email}
+                    />
+                  </div>
+                  <div className="text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                    <span>Human signals: {rec.estimated_human_opens}</span>
+                    <span>Proxy/prefetch: {rec.automated_requests}</span>
+                    <span>Clicks: {rec.click_count}</span>
+                    {rec.read_receipt_confirmed_at && (
+                      <span className="text-slate-300">
+                        Confirmed {new Date(rec.read_receipt_confirmed_at).toLocaleString()}
+                        {rec.delivery_source ? ` (${rec.delivery_source})` : ''}
+                      </span>
+                    )}
+                    {rec.bounced_at && (
+                      <span className="text-red-400">
+                        Bounced {new Date(rec.bounced_at).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!rec.read_receipt_confirmed_at && !rec.bounced_at && (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleConfirmDelivery(rec.id)}
+                      className="px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 transition-colors"
+                    >
+                      Confirm Delivery
+                    </button>
+                  )}
+                  {!rec.bounced_at && (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleRecordBounce(rec.id)}
+                      className="px-2.5 py-1.5 rounded-md bg-red-950/50 hover:bg-red-950/80 border border-red-800/40 text-[11px] font-medium text-red-200 transition-colors"
+                    >
+                      Record Bounce
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -224,7 +363,7 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
 
           {detail.events.length === 0 ? (
             <p className="text-sm text-slate-400 py-6 border-t border-slate-800/80">
-              No pixel requests, link clicks, or read receipts recorded for this message yet.
+              No pixel requests, link clicks, delivery confirmations, or bounces recorded for this message yet.
             </p>
           ) : (
             <div className="divide-y divide-slate-800/70">
@@ -234,32 +373,41 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
                   evt.event_classification === 'security_scanner_suspected';
                 const isClick = evt.event_type === 'link_click';
                 const isReceipt = evt.event_type === 'read_receipt';
+                const isBounce = evt.event_type === 'bounce';
+                const isDeliveryConfirm =
+                  isReceipt && evt.user_agent_family === 'Delivery Confirmation';
 
                 return (
                   <div key={evt.id} className="py-3.5 flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="mt-0.5 shrink-0">
-                        {isReceipt ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        {isBounce ? (
+                          <AlertTriangle className="w-4 h-4 text-red-400" />
+                        ) : isReceipt ? (
+                          <CheckCircle2 className="w-4 h-4 text-slate-300" />
                         ) : isClick ? (
-                          <MousePointerClick className="w-4 h-4 text-blue-400" />
+                          <MousePointerClick className="w-4 h-4 text-purple-400" />
                         ) : isProxy ? (
                           <Bot className="w-4 h-4 text-amber-400" />
                         ) : (
-                          <Radio className="w-4 h-4 text-violet-400" />
+                          <Radio className="w-4 h-4 text-emerald-400" />
                         )}
                       </div>
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-white">
-                          {isReceipt
-                            ? 'Confirmed Explicit Read Receipt'
-                            : isClick && isProxy
-                              ? 'Suspected Security Link Scanner Request'
-                              : isClick
-                                ? 'Tracked Link Click'
-                                : isProxy
-                                  ? 'Possible Proxy or Automated Prefetch'
-                                  : 'Estimated Human Pixel Signal'}
+                          {isBounce
+                            ? 'Delivery Bounce / Failure'
+                            : isDeliveryConfirm
+                              ? 'Confirmed Delivery Status Notification'
+                              : isReceipt
+                                ? 'Confirmed Explicit Read Receipt'
+                                : isClick && isProxy
+                                  ? 'Suspected Security Link Scanner Request'
+                                  : isClick
+                                    ? 'Tracked Link Click'
+                                    : isProxy
+                                      ? 'Possible Proxy or Automated Prefetch'
+                                      : 'Estimated Human Pixel Signal'}
                         </div>
                         <div className="text-xs text-slate-400 mt-0.5">
                           <span>{evt.recipient_email}</span>
@@ -268,12 +416,14 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
                           {evt.proxy_provider && (
                             <>
                               <span aria-hidden="true"> · </span>
-                              <span className="text-amber-300">{evt.proxy_provider}</span>
+                              <span className={isBounce ? 'text-red-300' : 'text-amber-300'}>
+                                {evt.proxy_provider}
+                              </span>
                             </>
                           )}
                         </div>
                         {evt.original_url && (
-                          <div className="text-xs font-mono text-blue-300 truncate mt-1">
+                          <div className="text-xs font-mono text-purple-300 truncate mt-1">
                             {evt.original_url}
                           </div>
                         )}
@@ -304,7 +454,7 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
                         href={lnk.original_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-xs font-mono text-blue-300 hover:underline inline-flex items-center gap-1 max-w-full truncate"
+                        className="text-xs font-mono text-purple-300 hover:underline inline-flex items-center gap-1 max-w-full truncate"
                       >
                         <span className="truncate">{lnk.original_url}</span>
                         <ExternalLink className="w-3 h-3 shrink-0" />
@@ -326,7 +476,7 @@ export function EmailDetailView({ emailId, onBack, onUpdated }: EmailDetailViewP
               <span>Tracking Accuracy & Limitations</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Pixel-based open signals detect image fetches rather than guaranteed human reading. Apple Mail Privacy Protection, Gmail Image Proxy, Yahoo Mail Proxy, and corporate security scanners can prefetch images or scan links automatically. Conversely, recipients who block remote images will generate zero open signals even after reading. Only an explicit returned read receipt confirms recipient acknowledgment.
+              Sending does not confirm delivery, and pixel-based open signals detect image fetches rather than guaranteed human reading. Apple Mail Privacy Protection, Gmail Image Proxy, Yahoo Mail Proxy, and corporate security scanners can prefetch images or scan links automatically. Conversely, recipients who block remote images will generate zero open signals even after reading. Only an explicit DSN or returned read receipt confirms delivery or acknowledgment.
             </p>
           </section>
         </div>

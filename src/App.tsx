@@ -145,6 +145,37 @@ function DashboardShell() {
     void refreshData();
   }, [refreshData]);
 
+  // Periodically refresh overview, tracked emails, and activity events without flickering skeletons
+  useEffect(() => {
+    if (!user || !backendVerified) return undefined;
+    const timer = window.setInterval(async () => {
+      try {
+        const qs = new URLSearchParams({
+          days: String(days),
+          provider: providerFilter,
+          status: statusFilter,
+          search,
+        });
+        const [ov, act, em, notifs] = await Promise.all([
+          apiFetch<AnalyticsOverview>(`/api/analytics/overview?days=${days}`),
+          apiFetch<{ daily: DailyActivityPoint[]; recentEvents: TrackingEventRecord[] }>(
+            `/api/analytics/activity?days=${Math.min(90, Math.max(7, days))}`,
+          ),
+          apiFetch<{ emails: TrackedEmailSummary[] }>(`/api/emails?${qs.toString()}`),
+          apiFetch<{ notifications: NotificationItem[] }>('/api/notifications'),
+        ]);
+        setOverview(ov);
+        setDaily(act.daily);
+        setRecentEvents(act.recentEvents);
+        setEmails(em.emails);
+        setNotifications(notifs.notifications);
+      } catch {
+        // Silent background poll retry on next tick
+      }
+    }, 25_000);
+    return () => window.clearInterval(timer);
+  }, [user, backendVerified, days, providerFilter, statusFilter, search]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#070B14] flex items-center justify-center text-sm text-slate-400">
@@ -467,10 +498,12 @@ function DashboardShell() {
         userEmail={user.email || ''}
         overview={overview}
         preferences={preferences}
+        emails={emails}
         recentEvents={recentEvents}
         onTogglePreference={async (key, val) => {
           await handleSavePreferences({ [key]: val });
         }}
+        onSelectEmail={handleSelectEmail}
         onNavigate={(tab) => {
           setSelectedEmailId(null);
           setSection(tab);

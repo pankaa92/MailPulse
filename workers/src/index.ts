@@ -911,52 +911,126 @@ export default {
       const days = Math.min(365, Math.max(1, Number(url.searchParams.get('days') || 90)));
       const cutoffIso = new Date(Date.now() - days * 86_400_000).toISOString();
 
-      const { results } = await env.DB.prepare(
-        `SELECT
-           te.id,
-           te.provider,
-           te.subject,
-           te.sent_at,
-           te.tracking_enabled,
-           te.status,
-           te.revoked_at,
-           te.created_at,
-           GROUP_CONCAT(r.recipient_email, ', ') AS recipients_csv,
-           MIN(r.first_open_at) AS first_open_at,
-           MAX(r.last_open_at) AS last_open_at,
-           COALESCE(SUM(r.raw_image_requests), 0) AS raw_image_requests,
-           COALESCE(SUM(r.automated_requests), 0) AS automated_requests,
-           COALESCE(SUM(r.estimated_human_opens), 0) AS estimated_human_opens,
-           COALESCE(SUM(r.click_count), 0) AS click_events
-         FROM tracked_emails te
-         LEFT JOIN recipients r ON r.email_id = te.id
-         WHERE te.user_id = ? AND te.sent_at >= ?
-         GROUP BY te.id
-         ORDER BY te.sent_at DESC
-         LIMIT 250`,
-      )
-        .bind(authUser.uid, cutoffIso)
-        .all<{
-          id: string;
-          provider: string;
-          subject: string;
-          sent_at: string;
-          tracking_enabled: number;
-          status: string;
-          revoked_at: string | null;
-          created_at: string;
-          recipients_csv: string | null;
-          first_open_at: string | null;
-          last_open_at: string | null;
-          raw_image_requests: number;
-          automated_requests: number;
-          estimated_human_opens: number;
-          click_events: number;
-        }>();
+      const [emailsRes, recipientsRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT
+             te.id,
+             te.provider,
+             te.subject,
+             te.sent_at,
+             te.tracking_enabled,
+             te.status,
+             te.revoked_at,
+             te.created_at,
+             GROUP_CONCAT(r.recipient_email, ', ') AS recipients_csv,
+             MIN(r.first_open_at) AS first_open_at,
+             MAX(r.last_open_at) AS last_open_at,
+             COALESCE(SUM(r.raw_image_requests), 0) AS raw_image_requests,
+             COALESCE(SUM(r.automated_requests), 0) AS automated_requests,
+             COALESCE(SUM(r.estimated_human_opens), 0) AS estimated_human_opens,
+             COALESCE(SUM(r.click_count), 0) AS click_events,
+             COALESCE(SUM(CASE WHEN r.read_receipt_confirmed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS delivery_confirmed_count
+           FROM tracked_emails te
+           LEFT JOIN recipients r ON r.email_id = te.id
+           WHERE te.user_id = ? AND te.sent_at >= ?
+           GROUP BY te.id
+           ORDER BY te.sent_at DESC
+           LIMIT 250`,
+        )
+          .bind(authUser.uid, cutoffIso)
+          .all<{
+            id: string;
+            provider: string;
+            subject: string;
+            sent_at: string;
+            tracking_enabled: number;
+            status: string;
+            revoked_at: string | null;
+            created_at: string;
+            recipients_csv: string | null;
+            first_open_at: string | null;
+            last_open_at: string | null;
+            raw_image_requests: number;
+            automated_requests: number;
+            estimated_human_opens: number;
+            click_events: number;
+            delivery_confirmed_count: number;
+          }>(),
+        env.DB.prepare(
+          `SELECT
+             r.*,
+             (
+               SELECT MAX(ev.event_timestamp)
+               FROM tracking_events ev
+               WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+             ) AS bounced_at,
+             (
+               SELECT ev.proxy_provider
+               FROM tracking_events ev
+               WHERE ev.recipient_id = r.id AND ev.event_type = 'read_receipt'
+               ORDER BY ev.event_timestamp DESC
+               LIMIT 1
+             ) AS delivery_source
+           FROM recipients r
+           JOIN tracked_emails te ON te.id = r.email_id
+           WHERE te.user_id = ? AND te.sent_at >= ?
+           ORDER BY r.created_at ASC`,
+        )
+          .bind(authUser.uid, cutoffIso)
+          .all<{
+            id: string;
+            email_id: string;
+            recipient_email: string;
+            first_open_at: string | null;
+            last_open_at: string | null;
+            raw_image_requests: number;
+            automated_requests: number;
+            estimated_human_opens: number;
+            click_count: number;
+            read_receipt_confirmed_at: string | null;
+            bounced_at: string | null;
+            delivery_source: string | null;
+          }>(),
+      ]);
 
-      const filtered = results.filter((row) => {
+      const recipientsByEmail = new Map<string, typeof recipientsRes.results>();
+      for (const rec of recipientsRes.results) {
+        const arr = recipientsByEmail.get(rec.email_id) || [];
+        arr.push(rec);
+        recipientsByEmail.set(rec.email_id, arr);
+      }
+
+      const enriched = emailsRes.results.map((row) => {
+        const recipients = recipientsByEmail.get(row.id) || [];
+        const bounceCount = recipients.filter((r) => Boolean(r.bounced_at)).length;
+        const firstDeliverySource = recipients.find((r) => Boolean(r.delivery_source))?.delivery_source || null;
+        return {
+          ...row,
+          bounce_count: bounceCount,
+          delivery_source: firstDeliverySource,
+          recipients,
+        };
+      });
+
+      const filtered = enriched.filter((row) => {
         if (provider && provider !== 'all' && row.provider !== provider) return false;
-        if (status && status !== 'all' && row.status !== status) return false;
+        if (status && status !== 'all') {
+          if (status === 'Delivery Confirmed') {
+            if (
+              row.delivery_confirmed_count === 0 ||
+              row.raw_image_requests > 0 ||
+              row.click_events > 0 ||
+              Boolean(row.revoked_at) ||
+              !row.tracking_enabled
+            ) {
+              return false;
+            }
+          } else if (status === 'Tracking Unavailable') {
+            if (row.tracking_enabled && !row.revoked_at && row.status !== 'Tracking Unavailable') return false;
+          } else if (row.status !== status) {
+            return false;
+          }
+        }
         if (search) {
           const hay = `${row.subject} ${row.recipients_csv || ''} ${row.provider}`.toLowerCase();
           if (!hay.includes(search)) return false;
@@ -967,10 +1041,11 @@ export default {
       return jsonResponse({ emails: filtered }, { corsHeaders });
     }
 
-    // Email-specific actions: /api/emails/:id, /api/emails/:id/read-receipt, /api/emails/:id/revoke
+    // Email-specific actions: /api/emails/:id, /read-receipt, /delivery-confirm, /bounce, /revoke
     const emailReadReceiptMatch = /^\/api\/emails\/([^/]+)\/read-receipt$/.exec(path);
     if (request.method === 'POST' && emailReadReceiptMatch) {
       const emailId = decodeURIComponent(emailReadReceiptMatch[1]);
+      const body = (await request.json().catch(() => ({}))) as { recipientId?: string; source?: string };
       const email = await env.DB.prepare('SELECT id FROM tracked_emails WHERE id = ? AND user_id = ?')
         .bind(emailId, authUser.uid)
         .first<{ id: string }>();
@@ -978,27 +1053,142 @@ export default {
         return jsonResponse({ error: 'Tracked email not found' }, { status: 404, corsHeaders });
       }
 
-      const recipient = await env.DB.prepare('SELECT id FROM recipients WHERE email_id = ? LIMIT 1')
-        .bind(emailId)
-        .first<{ id: string }>();
+      const recipient = body.recipientId
+        ? await env.DB.prepare('SELECT id FROM recipients WHERE id = ? AND email_id = ?')
+            .bind(String(body.recipientId), emailId)
+            .first<{ id: string }>()
+        : await env.DB.prepare('SELECT id FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1')
+            .bind(emailId)
+            .first<{ id: string }>();
       if (!recipient) {
         return jsonResponse({ error: 'No recipient found for email' }, { status: 404, corsHeaders });
       }
 
+      const sourceLabel =
+        typeof body.source === 'string' && body.source.trim()
+          ? body.source.trim().slice(0, 120)
+          : 'MDN / Explicit Receipt';
       const now = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare(
           `INSERT INTO tracking_events (
              id, email_id, recipient_id, link_id, event_type, event_timestamp,
              event_classification, user_agent_family, proxy_provider, created_at
-           ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'MDN / Explicit Receipt', NULL, ?)`,
-        ).bind(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, now),
+           ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'MDN / Explicit Receipt', ?, ?)`,
+        ).bind(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, sourceLabel, now),
         env.DB.prepare(
           `UPDATE recipients SET read_receipt_confirmed_at = COALESCE(read_receipt_confirmed_at, ?) WHERE id = ?`,
         ).bind(now, recipient.id),
       ]);
 
-      return jsonResponse({ recorded: true, timestamp: now }, { corsHeaders });
+      return jsonResponse({ recorded: true, recipientId: recipient.id, source: sourceLabel, timestamp: now }, { corsHeaders });
+    }
+
+    const emailDeliveryConfirmMatch = /^\/api\/emails\/([^/]+)\/delivery-confirm$/.exec(path);
+    if (request.method === 'POST' && emailDeliveryConfirmMatch) {
+      const emailId = decodeURIComponent(emailDeliveryConfirmMatch[1]);
+      const body = (await request.json().catch(() => ({}))) as { recipientId?: string; source?: string };
+      const email = await env.DB.prepare('SELECT id FROM tracked_emails WHERE id = ? AND user_id = ?')
+        .bind(emailId, authUser.uid)
+        .first<{ id: string }>();
+      if (!email) {
+        return jsonResponse({ error: 'Tracked email not found' }, { status: 404, corsHeaders });
+      }
+
+      const recipient = body.recipientId
+        ? await env.DB.prepare('SELECT id FROM recipients WHERE id = ? AND email_id = ?')
+            .bind(String(body.recipientId), emailId)
+            .first<{ id: string }>()
+        : await env.DB.prepare('SELECT id FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1')
+            .bind(emailId)
+            .first<{ id: string }>();
+      if (!recipient) {
+        return jsonResponse({ error: 'No recipient found for email' }, { status: 404, corsHeaders });
+      }
+
+      const sourceLabel =
+        typeof body.source === 'string' && body.source.trim()
+          ? body.source.trim().slice(0, 120)
+          : 'Delivery Status Notification (DSN)';
+      const now = new Date().toISOString();
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO tracking_events (
+             id, email_id, recipient_id, link_id, event_type, event_timestamp,
+             event_classification, user_agent_family, proxy_provider, created_at
+           ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'Delivery Confirmation', ?, ?)`,
+        ).bind(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, sourceLabel, now),
+        env.DB.prepare(
+          `UPDATE recipients SET read_receipt_confirmed_at = COALESCE(read_receipt_confirmed_at, ?) WHERE id = ?`,
+        ).bind(now, recipient.id),
+      ]);
+
+      return jsonResponse({ confirmed: true, recipientId: recipient.id, source: sourceLabel, timestamp: now }, { corsHeaders });
+    }
+
+    const emailBounceMatch = /^\/api\/emails\/([^/]+)\/bounce$/.exec(path);
+    if (request.method === 'POST' && emailBounceMatch) {
+      const emailId = decodeURIComponent(emailBounceMatch[1]);
+      const body = (await request.json().catch(() => ({}))) as { recipientId?: string; reason?: string };
+      const email = await env.DB.prepare('SELECT id, subject FROM tracked_emails WHERE id = ? AND user_id = ?')
+        .bind(emailId, authUser.uid)
+        .first<{ id: string; subject: string }>();
+      if (!email) {
+        return jsonResponse({ error: 'Tracked email not found' }, { status: 404, corsHeaders });
+      }
+
+      const recipient = body.recipientId
+        ? await env.DB.prepare('SELECT id, recipient_email FROM recipients WHERE id = ? AND email_id = ?')
+            .bind(String(body.recipientId), emailId)
+            .first<{ id: string; recipient_email: string }>()
+        : await env.DB.prepare('SELECT id, recipient_email FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1')
+            .bind(emailId)
+            .first<{ id: string; recipient_email: string }>();
+      if (!recipient) {
+        return jsonResponse({ error: 'No recipient found for email' }, { status: 404, corsHeaders });
+      }
+
+      const reasonLabel =
+        typeof body.reason === 'string' && body.reason.trim()
+          ? body.reason.trim().slice(0, 120)
+          : 'SMTP Bounce / Delivery Failure';
+      const now = new Date().toISOString();
+
+      await env.DB.prepare(
+        `INSERT INTO tracking_events (
+           id, email_id, recipient_id, link_id, event_type, event_timestamp,
+           event_classification, user_agent_family, proxy_provider, created_at
+         ) VALUES (?, ?, ?, NULL, 'bounce', ?, 'delivery_failure', 'Mail Delivery Subsystem', ?, ?)`,
+      )
+        .bind(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, reasonLabel, now)
+        .run();
+
+      const counts = await env.DB.prepare(
+        `SELECT
+           COUNT(*) AS total_recipients,
+           SUM(CASE WHEN EXISTS (
+             SELECT 1 FROM tracking_events ev WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+           ) THEN 1 ELSE 0 END) AS bounced_recipients
+         FROM recipients r
+         WHERE r.email_id = ?`,
+      )
+        .bind(emailId)
+        .first<{ total_recipients: number; bounced_recipients: number }>();
+
+      if (counts && counts.total_recipients > 0 && counts.bounced_recipients >= counts.total_recipients) {
+        await env.DB.prepare(`UPDATE tracked_emails SET status = 'Bounced' WHERE id = ?`).bind(emailId).run();
+      }
+
+      await createNotificationIfAllowed(env, {
+        userId: authUser.uid,
+        emailId,
+        eventType: 'tracking_issue',
+        title: 'Delivery Bounce Recorded',
+        message: `MailPulse: Delivery failure recorded for ${recipient.recipient_email} on "${email.subject}".`,
+        dedupeKey: `bounce:${emailId}:${recipient.id}`,
+      });
+
+      return jsonResponse({ bounced: true, recipientId: recipient.id, reason: reasonLabel, timestamp: now }, { corsHeaders });
     }
 
     const emailRevokeMatch = /^\/api\/emails\/([^/]+)\/revoke$/.exec(path);
@@ -1037,7 +1227,27 @@ export default {
         }
 
         const [recipientsRes, linksRes, eventsRes] = await Promise.all([
-          env.DB.prepare('SELECT * FROM recipients WHERE email_id = ? ORDER BY created_at ASC').bind(emailId).all(),
+          env.DB.prepare(
+            `SELECT
+               r.*,
+               (
+                 SELECT MAX(ev.event_timestamp)
+                 FROM tracking_events ev
+                 WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+               ) AS bounced_at,
+               (
+                 SELECT ev.proxy_provider
+                 FROM tracking_events ev
+                 WHERE ev.recipient_id = r.id AND ev.event_type = 'read_receipt'
+                 ORDER BY ev.event_timestamp DESC
+                 LIMIT 1
+               ) AS delivery_source
+             FROM recipients r
+             WHERE r.email_id = ?
+             ORDER BY r.created_at ASC`,
+          )
+            .bind(emailId)
+            .all(),
           env.DB.prepare(
             `SELECT tl.id, tl.email_id, tl.recipient_id, tl.original_url, tl.click_count, tl.created_at, tl.revoked_at, r.recipient_email
              FROM tracking_links tl

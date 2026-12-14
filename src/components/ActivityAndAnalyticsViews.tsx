@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Bot, ExternalLink, MousePointerClick, Radio } from 'lucide-react';
+import { EmailStatusIndicator } from './EmailStatusIndicator.tsx';
 import type {
   DailyActivityPoint,
   ProviderMetric,
@@ -102,17 +103,26 @@ export function OpenActivityView({
                       </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className={`text-xs font-medium ${isProxy ? 'text-amber-300' : 'text-emerald-300'}`}>
-                      {evt.event_type === 'read_receipt'
-                        ? 'Confirmed Receipt'
-                        : isProxy
-                          ? 'Automated / Proxy'
-                          : 'Estimated Open'}
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="text-right">
+                      <div className={`text-xs font-medium ${isProxy ? 'text-amber-300' : 'text-emerald-300'}`}>
+                        {evt.event_type === 'read_receipt'
+                          ? 'Confirmed Receipt'
+                          : isProxy
+                            ? 'Automated / Proxy'
+                            : 'Estimated Open'}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                        {new Date(evt.event_timestamp).toLocaleString()}
+                      </div>
                     </div>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                      {new Date(evt.event_timestamp).toLocaleString()}
-                    </div>
+                    <EmailStatusIndicator
+                      status={evt.event_type === 'read_receipt' ? 'delivery_confirmed' : 'open_signal_detected'}
+                      size="sm"
+                      recipientEmail={evt.recipient_email}
+                      lastEventAt={evt.event_timestamp}
+                      deliverySource={evt.proxy_provider}
+                    />
                   </div>
                 </button>
               );
@@ -182,7 +192,7 @@ export function LinkClicksView({
                   className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-900/50 cursor-pointer transition-colors"
                 >
                   <div className="flex items-start gap-3 min-w-0">
-                    <MousePointerClick className="w-4 h-4 text-blue-400 mt-0.5 shrink-0" />
+                    <MousePointerClick className="w-4 h-4 text-purple-400 mt-0.5 shrink-0" />
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-white truncate">
                         {evt.subject || 'Tracked Email'}
@@ -191,7 +201,7 @@ export function LinkClicksView({
                         {evt.recipient_email} · {evt.user_agent_family}
                       </div>
                       {evt.original_url && (
-                        <div className="inline-flex items-center gap-1 text-xs font-mono text-blue-300 truncate mt-1">
+                        <div className="inline-flex items-center gap-1 text-xs font-mono text-purple-300 truncate mt-1">
                           <span className="truncate">{evt.original_url}</span>
                           <ExternalLink className="w-3 h-3 shrink-0" />
                         </div>
@@ -199,13 +209,22 @@ export function LinkClicksView({
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    <div className={`text-xs font-medium ${isScanner ? 'text-amber-300' : 'text-blue-300'}`}>
-                      {isScanner ? 'Scanner Suspected' : 'Human Click Signal'}
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="text-right">
+                      <div className={`text-xs font-medium ${isScanner ? 'text-amber-300' : 'text-purple-300'}`}>
+                        {isScanner ? 'Scanner Suspected' : 'Human Click Signal'}
+                      </div>
+                      <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                        {new Date(evt.event_timestamp).toLocaleString()}
+                      </div>
                     </div>
-                    <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                      {new Date(evt.event_timestamp).toLocaleString()}
-                    </div>
+                    <EmailStatusIndicator
+                      status="link_clicked"
+                      size="sm"
+                      recipientEmail={evt.recipient_email}
+                      lastEventAt={evt.event_timestamp}
+                      deliverySource={evt.proxy_provider}
+                    />
                   </div>
                 </div>
               );

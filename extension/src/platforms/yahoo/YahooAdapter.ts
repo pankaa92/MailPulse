@@ -1,14 +1,18 @@
 import {
+  clearSentBadges,
   extractEmailsFromText,
   injectPixelIntoEditor,
+  matchTrackedEmailForRow,
   queryAllMatches,
   queryFirstMatch,
   removePixelFromEditor,
   restoreEditorLinks,
   rewriteEditorLinks,
+  upsertSentBadgeInRow,
   type ComposeContext,
   type EmailPlatformAdapter,
 } from '../baseAdapter.ts';
+import type { ExtensionTrackedEmailSummary } from '../../types/mailpulse.ts';
 
 const YAHOO_COMPOSE_SELECTORS = [
   'div[data-test-id="compose-styler"]',
@@ -190,5 +194,45 @@ export class YahooAdapter implements EmailPlatformAdapter {
   public handleNavigation(onNavigate: () => void): () => void {
     window.addEventListener('popstate', onNavigate);
     return () => window.removeEventListener('popstate', onNavigate);
+  }
+
+  public isSentFolderView(): boolean {
+    const path = window.location.pathname.toLowerCase();
+    if (path.includes('/sent') || path.includes('folder/sent')) return true;
+    const sentFolder = document.querySelector<HTMLElement>(
+      '[data-test-folder-name="Sent"][aria-current="page"], [data-test-folder-name="Sent"][aria-selected="true"]',
+    );
+    return Boolean(sentFolder);
+  }
+
+  public annotateSentFolderRows(emails: ExtensionTrackedEmailSummary[]): number {
+    if (!this.isSentFolderView()) {
+      clearSentBadges(document);
+      return 0;
+    }
+
+    const rows = queryAllMatches(document, [
+      '[data-test-id="message-list-item"]',
+      'a[data-test-id*="message-row"]',
+      'li[data-test-id*="message"]',
+    ]);
+    let annotated = 0;
+
+    for (const row of rows) {
+      const subjectEl = queryFirstMatch(row, [
+        '[data-test-id="message-subject"]',
+        'span[data-test-id*="subject"]',
+        'span[title]',
+      ]);
+      if (!subjectEl || !subjectEl.parentElement) continue;
+      const subjectText = (subjectEl.getAttribute('title') || subjectEl.textContent || '').trim();
+      const matched = matchTrackedEmailForRow(emails, subjectText, row.textContent || '', 'yahoo');
+      if (!matched) continue;
+
+      upsertSentBadgeInRow(row, subjectEl.parentElement, subjectEl, matched);
+      annotated += 1;
+    }
+
+    return annotated;
   }
 }

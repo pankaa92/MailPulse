@@ -1,12 +1,23 @@
 import { getStoredAuth, refreshStoredAuth } from '../services/authService.ts';
 import { dispatchDesktopNotification } from '../services/notificationService.ts';
 import { getApiBaseUrl } from '../services/trackingService.ts';
-import type { CreateTrackingPayload, ExtensionUser } from '../types/mailpulse.ts';
+import type {
+  CreateTrackingPayload,
+  ExtensionTrackedEmailSummary,
+  ExtensionUser,
+  RecentActivityItem,
+} from '../types/mailpulse.ts';
 
 const ALARM_NAME = 'mailpulse_poll_notifications';
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+  void syncNotificationsAndStats();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+  void syncNotificationsAndStats();
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -85,12 +96,37 @@ async function createTrackedEmailFromWorker(
     }
 
     const data = await response.json();
+    // Refresh cached tracked emails and today's stats immediately so popup and Sent folders stay up to date
+    void syncNotificationsAndStats();
     return { ok: true, data };
   } catch {
     return {
       ok: false,
       error: `Cannot reach MailPulse API (${apiBaseUrl}). Open Extension Settings and paste a fresh Connection Code.`,
     };
+  }
+}
+
+async function fetchTrackedEmailsFromWorker(): Promise<
+  { ok: true; emails: ExtensionTrackedEmailSummary[] } | { ok: false; error: string }
+> {
+  const auth = await getStoredAuth();
+  if (!auth) {
+    return { ok: false, error: 'Not signed in' };
+  }
+
+  const apiBaseUrl = await getApiBaseUrl();
+  try {
+    const { response } = await fetchWithAutoRefresh(apiBaseUrl, '/api/emails?days=90', {}, auth);
+    if (!response.ok || !(response.headers.get('content-type') || '').includes('application/json')) {
+      return { ok: false, error: `Failed to fetch tracked emails (${response.status})` };
+    }
+    const data = (await response.json()) as { emails?: ExtensionTrackedEmailSummary[] };
+    const emails = Array.isArray(data.emails) ? data.emails : [];
+    await chrome.storage.local.set({ mailpulse_recent_emails: emails });
+    return { ok: true, emails };
+  } catch {
+    return { ok: false, error: 'Unable to reach MailPulse API' };
   }
 }
 
@@ -102,10 +138,17 @@ async function syncNotificationsAndStats(): Promise<void> {
   try {
     const notifResult = await fetchWithAutoRefresh(apiBaseUrl, '/api/notifications', {}, auth);
     auth = notifResult.auth;
-    const overviewResult = await fetchWithAutoRefresh(apiBaseUrl, '/api/analytics/overview', {}, auth);
+
+    const [overviewResult, activityResult, emailsResult] = await Promise.all([
+      fetchWithAutoRefresh(apiBaseUrl, '/api/analytics/overview', {}, auth),
+      fetchWithAutoRefresh(apiBaseUrl, '/api/analytics/activity?days=14', {}, auth),
+      fetchWithAutoRefresh(apiBaseUrl, '/api/emails?days=90', {}, auth),
+    ]);
 
     const notifRes = notifResult.response;
     const overviewRes = overviewResult.response;
+    const activityRes = activityResult.response;
+    const emailsRes = emailsResult.response;
 
     if (notifRes.ok && (notifRes.headers.get('content-type') || '').includes('application/json')) {
       const data = (await notifRes.json()) as {
@@ -129,19 +172,56 @@ async function syncNotificationsAndStats(): Promise<void> {
       }
     }
 
+    const storagePatch: Record<string, unknown> = {};
+
     if (overviewRes.ok && (overviewRes.headers.get('content-type') || '').includes('application/json')) {
       const overview = (await overviewRes.json()) as {
         today?: { tracked_today: number; opens_today: number; clicks_today: number };
       };
       if (overview.today) {
-        await chrome.storage.local.set({
-          mailpulse_today: {
-            trackedToday: overview.today.tracked_today,
-            opensToday: overview.today.opens_today,
-            clicksToday: overview.today.clicks_today,
-          },
-        });
+        storagePatch.mailpulse_today = {
+          trackedToday: overview.today.tracked_today,
+          opensToday: overview.today.opens_today,
+          clicksToday: overview.today.clicks_today,
+        };
       }
+    }
+
+    if (activityRes.ok && (activityRes.headers.get('content-type') || '').includes('application/json')) {
+      const activity = (await activityRes.json()) as {
+        recentEvents?: Array<{
+          id: string;
+          email_id: string;
+          subject?: string;
+          recipient_email: string;
+          event_type: string;
+          event_classification: string;
+          event_timestamp: string;
+        }>;
+      };
+      if (Array.isArray(activity.recentEvents)) {
+        const mapped: RecentActivityItem[] = activity.recentEvents.slice(0, 20).map((ev) => ({
+          id: ev.id,
+          emailId: ev.email_id,
+          subject: ev.subject || 'Tracked Email',
+          recipientEmail: ev.recipient_email,
+          eventType: ev.event_type,
+          classification: ev.event_classification,
+          timestamp: ev.event_timestamp,
+        }));
+        storagePatch.mailpulse_recent = mapped;
+      }
+    }
+
+    if (emailsRes.ok && (emailsRes.headers.get('content-type') || '').includes('application/json')) {
+      const emailsData = (await emailsRes.json()) as { emails?: ExtensionTrackedEmailSummary[] };
+      if (Array.isArray(emailsData.emails)) {
+        storagePatch.mailpulse_recent_emails = emailsData.emails;
+      }
+    }
+
+    if (Object.keys(storagePatch).length > 0) {
+      await chrome.storage.local.set(storagePatch);
     }
   } catch {
     // Silent retry on next alarm cycle
@@ -151,6 +231,11 @@ async function syncNotificationsAndStats(): Promise<void> {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === 'MAILPULSE_CREATE_TRACKED_EMAIL') {
     void createTrackedEmailFromWorker(message.payload as CreateTrackingPayload).then(sendResponse);
+    return true;
+  }
+
+  if (message?.type === 'MAILPULSE_FETCH_TRACKED_EMAILS') {
+    void fetchTrackedEmailsFromWorker().then(sendResponse);
     return true;
   }
 

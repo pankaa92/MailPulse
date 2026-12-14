@@ -1,4 +1,5 @@
-import type { EmailProvider } from '../types/mailpulse.ts';
+import type { EmailProvider, ExtensionTrackedEmailSummary } from '../types/mailpulse.ts';
+import { computeEmailSignature, createSentRowStatusBadge } from '../ui/statusIndicatorDom.ts';
 
 export interface ComposeContext {
   id: string;
@@ -33,6 +34,8 @@ export interface EmailPlatformAdapter {
   ): void;
   observeComposeChanges(onComposeFound: (composeRoot: HTMLElement) => void): () => void;
   handleNavigation(onNavigate: () => void): () => void;
+  isSentFolderView(): boolean;
+  annotateSentFolderRows(emails: ExtensionTrackedEmailSummary[]): number;
 }
 
 export function queryFirstMatch(root: ParentNode, selectors: string[]): HTMLElement | null {
@@ -116,4 +119,84 @@ export function restoreEditorLinks(editor: HTMLElement | null): void {
     }
     anchor.removeAttribute('data-mailpulse-original-url');
   });
+}
+
+export function normalizeSubjectText(subject: string): string {
+  return subject
+    .replace(/^(\s*(re|fwd|fw):\s*)+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function matchTrackedEmailForRow(
+  emails: ExtensionTrackedEmailSummary[],
+  subjectText: string,
+  rowText: string,
+  provider: EmailProvider,
+): ExtensionTrackedEmailSummary | null {
+  const normRowSubject = normalizeSubjectText(subjectText);
+  if (!normRowSubject || normRowSubject.length < 2) return null;
+
+  const normRowFull = rowText.toLowerCase();
+  const providerEmails = emails.filter((e) => e.provider === provider);
+  const pool = providerEmails.length > 0 ? providerEmails : emails;
+
+  let best: ExtensionTrackedEmailSummary | null = null;
+  let bestScore = 0;
+
+  for (const candidate of pool) {
+    const normCand = normalizeSubjectText(candidate.subject);
+    if (!normCand) continue;
+
+    let score = 0;
+    if (normCand === normRowSubject) {
+      score += 100;
+    } else if (
+      normRowSubject.length >= 6 &&
+      (normCand.startsWith(normRowSubject) || normRowSubject.startsWith(normCand))
+    ) {
+      score += 65;
+    } else {
+      continue;
+    }
+
+    const recipients = (candidate.recipients || []).map((r) => r.recipient_email.toLowerCase());
+    if (recipients.some((addr) => normRowFull.includes(addr) || normRowFull.includes(addr.split('@')[0]))) {
+      score += 40;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+
+  return best;
+}
+
+export function clearSentBadges(root: ParentNode = document): void {
+  root.querySelectorAll('[data-mailpulse-sent-badge="true"]').forEach((el) => el.remove());
+}
+
+export function upsertSentBadgeInRow(
+  rowEl: HTMLElement,
+  anchorParent: HTMLElement,
+  beforeEl: Node | null,
+  email: ExtensionTrackedEmailSummary,
+): void {
+  const sig = computeEmailSignature(email);
+  const existing = rowEl.querySelector<HTMLElement>('[data-mailpulse-sent-badge="true"]');
+  if (existing && existing.getAttribute('data-mailpulse-sig') === sig) {
+    return;
+  }
+  if (existing) {
+    existing.remove();
+  }
+  const badge = createSentRowStatusBadge(email);
+  if (beforeEl && beforeEl.parentElement === anchorParent) {
+    anchorParent.insertBefore(badge, beforeEl);
+  } else {
+    anchorParent.insertBefore(badge, anchorParent.firstChild);
+  }
 }

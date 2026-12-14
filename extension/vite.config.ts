@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -166,6 +167,7 @@ export default defineConfig({
   root: path.resolve(import.meta.dirname),
   plugins: [
     react(),
+    tailwindcss(),
     {
       name: 'emit-chrome-mv3-assets',
       async closeBundle(error?: Error) {

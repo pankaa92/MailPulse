@@ -1,14 +1,18 @@
 import {
+  clearSentBadges,
   extractEmailsFromText,
   injectPixelIntoEditor,
+  matchTrackedEmailForRow,
   queryAllMatches,
   queryFirstMatch,
   removePixelFromEditor,
   restoreEditorLinks,
   rewriteEditorLinks,
+  upsertSentBadgeInRow,
   type ComposeContext,
   type EmailPlatformAdapter,
 } from '../baseAdapter.ts';
+import type { ExtensionTrackedEmailSummary } from '../../types/mailpulse.ts';
 
 const OUTLOOK_COMPOSE_SELECTORS = [
   'div[aria-label*="Message body" i]',
@@ -196,5 +200,48 @@ export class OutlookAdapter implements EmailPlatformAdapter {
   public handleNavigation(onNavigate: () => void): () => void {
     window.addEventListener('popstate', onNavigate);
     return () => window.removeEventListener('popstate', onNavigate);
+  }
+
+  public isSentFolderView(): boolean {
+    const path = window.location.pathname.toLowerCase();
+    if (path.includes('sentitems') || path.includes('/sent')) return true;
+    const selectedSent = document.querySelector<HTMLElement>(
+      'div[role="treeitem"][aria-selected="true"][aria-label*="Sent" i], div[role="treeitem"][aria-selected="true"][title*="Sent" i]',
+    );
+    if (selectedSent) return true;
+    const heading = document.querySelector<HTMLElement>('h1, [role="heading"]');
+    return Boolean(heading?.textContent && /^\s*sent items\s*$/i.test(heading.textContent));
+  }
+
+  public annotateSentFolderRows(emails: ExtensionTrackedEmailSummary[]): number {
+    if (!this.isSentFolderView()) {
+      clearSentBadges(document);
+      return 0;
+    }
+
+    const rows = queryAllMatches(document, [
+      'div[role="listbox"] div[role="option"]',
+      'div[data-convid]',
+      'div[role="row"]',
+    ]);
+    let annotated = 0;
+
+    for (const row of rows) {
+      const subjectEl = queryFirstMatch(row, [
+        '[data-testid*="subject" i]',
+        '[id*="subject" i]',
+        'span.lvHighlightSubjectClass',
+        'span[title]',
+      ]);
+      if (!subjectEl || !subjectEl.parentElement) continue;
+      const subjectText = (subjectEl.getAttribute('title') || subjectEl.textContent || '').trim();
+      const matched = matchTrackedEmailForRow(emails, subjectText, row.textContent || '', 'outlook');
+      if (!matched) continue;
+
+      upsertSentBadgeInRow(row, subjectEl.parentElement, subjectEl, matched);
+      annotated += 1;
+    }
+
+    return annotated;
   }
 }

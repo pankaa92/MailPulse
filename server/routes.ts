@@ -510,7 +510,8 @@ export function createApiRouter(): express.Router {
           COALESCE(SUM(r.raw_image_requests), 0) AS raw_image_requests,
           COALESCE(SUM(r.automated_requests), 0) AS automated_requests,
           COALESCE(SUM(r.estimated_human_opens), 0) AS estimated_human_opens,
-          COALESCE(SUM(r.click_count), 0) AS click_events
+          COALESCE(SUM(r.click_count), 0) AS click_events,
+          COALESCE(SUM(CASE WHEN r.read_receipt_confirmed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS delivery_confirmed_count
         FROM tracked_emails te
         LEFT JOIN recipients r ON r.email_id = te.id
         WHERE te.user_id = ? AND te.sent_at >= ?
@@ -534,11 +535,83 @@ export function createApiRouter(): express.Router {
       automated_requests: number;
       estimated_human_opens: number;
       click_events: number;
+      delivery_confirmed_count: number;
     }>;
 
-    const filtered = rows.filter((row) => {
+    const recipientRows = db
+      .prepare(`
+        SELECT
+          r.*,
+          (
+            SELECT MAX(ev.event_timestamp)
+            FROM tracking_events ev
+            WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+          ) AS bounced_at,
+          (
+            SELECT ev.proxy_provider
+            FROM tracking_events ev
+            WHERE ev.recipient_id = r.id AND ev.event_type = 'read_receipt'
+            ORDER BY ev.event_timestamp DESC
+            LIMIT 1
+          ) AS delivery_source
+        FROM recipients r
+        JOIN tracked_emails te ON te.id = r.email_id
+        WHERE te.user_id = ? AND te.sent_at >= ?
+        ORDER BY r.created_at ASC
+      `)
+      .all(user.uid, cutoffIso) as Array<{
+      id: string;
+      email_id: string;
+      recipient_email: string;
+      first_open_at: string | null;
+      last_open_at: string | null;
+      raw_image_requests: number;
+      automated_requests: number;
+      estimated_human_opens: number;
+      click_count: number;
+      read_receipt_confirmed_at: string | null;
+      bounced_at: string | null;
+      delivery_source: string | null;
+    }>;
+
+    const recipientsByEmail = new Map<string, typeof recipientRows>();
+    for (const r of recipientRows) {
+      const list = recipientsByEmail.get(r.email_id) || [];
+      list.push(r);
+      recipientsByEmail.set(r.email_id, list);
+    }
+
+    const enriched = rows.map((row) => {
+      const recipients = recipientsByEmail.get(row.id) || [];
+      const bounceCount = recipients.filter((r) => Boolean(r.bounced_at)).length;
+      const firstDeliverySource = recipients.find((r) => Boolean(r.delivery_source))?.delivery_source || null;
+      return {
+        ...row,
+        bounce_count: bounceCount,
+        delivery_source: firstDeliverySource,
+        recipients,
+      };
+    });
+
+    const filtered = enriched.filter((row) => {
       if (provider && provider !== 'all' && row.provider !== provider) return false;
-      if (status && status !== 'all' && row.status !== status) return false;
+      if (status && status !== 'all') {
+        if (status === 'Delivery Confirmed') {
+          if (
+            row.delivery_confirmed_count === 0 ||
+            row.raw_image_requests > 0 ||
+            row.click_events > 0 ||
+            Boolean(row.revoked_at) ||
+            !row.tracking_enabled
+          ) {
+            return false;
+          }
+        } else if (status === 'Tracking Unavailable') {
+          if (row.tracking_enabled && !row.revoked_at && row.status !== 'Tracking Unavailable') return false;
+        } else if (row.status !== status) {
+          return false;
+        }
+      }
       if (search) {
         const hay = `${row.subject} ${row.recipients_csv || ''} ${row.provider}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -563,7 +636,25 @@ export function createApiRouter(): express.Router {
     }
 
     const recipients = db
-      .prepare('SELECT * FROM recipients WHERE email_id = ? ORDER BY created_at ASC')
+      .prepare(`
+        SELECT
+          r.*,
+          (
+            SELECT MAX(ev.event_timestamp)
+            FROM tracking_events ev
+            WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+          ) AS bounced_at,
+          (
+            SELECT ev.proxy_provider
+            FROM tracking_events ev
+            WHERE ev.recipient_id = r.id AND ev.event_type = 'read_receipt'
+            ORDER BY ev.event_timestamp DESC
+            LIMIT 1
+          ) AS delivery_source
+        FROM recipients r
+        WHERE r.email_id = ?
+        ORDER BY r.created_at ASC
+      `)
       .all(emailId);
 
     const links = db
@@ -599,6 +690,7 @@ export function createApiRouter(): express.Router {
   router.post('/emails/:id/read-receipt', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const user = req.user!;
     const emailId = String(req.params.id || '');
+    const body = (req.body || {}) as { recipientId?: string; source?: string };
     const email = db
       .prepare('SELECT id FROM tracked_emails WHERE id = ? AND user_id = ?')
       .get(emailId, user.uid) as { id: string } | undefined;
@@ -608,22 +700,31 @@ export function createApiRouter(): express.Router {
       return;
     }
 
-    const recipient = db
-      .prepare('SELECT id FROM recipients WHERE email_id = ? LIMIT 1')
-      .get(emailId) as { id: string } | undefined;
+    const recipient = body.recipientId
+      ? (db
+          .prepare('SELECT id FROM recipients WHERE id = ? AND email_id = ?')
+          .get(String(body.recipientId), emailId) as { id: string } | undefined)
+      : (db.prepare('SELECT id FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1').get(emailId) as
+          | { id: string }
+          | undefined);
+
     if (!recipient) {
       res.status(404).json({ error: 'No recipient found for email' });
       return;
     }
 
+    const sourceLabel =
+      typeof body.source === 'string' && body.source.trim()
+        ? body.source.trim().slice(0, 120)
+        : 'MDN / Explicit Receipt';
     const now = new Date().toISOString();
     db.transaction(() => {
       db.prepare(`
         INSERT INTO tracking_events (
           id, email_id, recipient_id, link_id, event_type, event_timestamp,
           event_classification, user_agent_family, proxy_provider, created_at
-        ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'MDN / Explicit Receipt', NULL, ?)
-      `).run(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, now);
+        ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'MDN / Explicit Receipt', ?, ?)
+      `).run(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, sourceLabel, now);
 
       db.prepare(`UPDATE recipients SET read_receipt_confirmed_at = COALESCE(read_receipt_confirmed_at, ?) WHERE id = ?`).run(
         now,
@@ -631,7 +732,127 @@ export function createApiRouter(): express.Router {
       );
     })();
 
-    res.json({ recorded: true, timestamp: now });
+    res.json({ recorded: true, recipientId: recipient.id, source: sourceLabel, timestamp: now });
+  });
+
+  // Explicit delivery confirmation from DSN / SMTP / provider receipt
+  router.post('/emails/:id/delivery-confirm', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const emailId = String(req.params.id || '');
+    const body = (req.body || {}) as { recipientId?: string; source?: string };
+    const email = db
+      .prepare('SELECT id FROM tracked_emails WHERE id = ? AND user_id = ?')
+      .get(emailId, user.uid) as { id: string } | undefined;
+
+    if (!email) {
+      res.status(404).json({ error: 'Tracked email not found' });
+      return;
+    }
+
+    const recipient = body.recipientId
+      ? (db
+          .prepare('SELECT id FROM recipients WHERE id = ? AND email_id = ?')
+          .get(String(body.recipientId), emailId) as { id: string } | undefined)
+      : (db.prepare('SELECT id FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1').get(emailId) as
+          | { id: string }
+          | undefined);
+
+    if (!recipient) {
+      res.status(404).json({ error: 'No recipient found for email' });
+      return;
+    }
+
+    const sourceLabel =
+      typeof body.source === 'string' && body.source.trim()
+        ? body.source.trim().slice(0, 120)
+        : 'Delivery Status Notification (DSN)';
+    const now = new Date().toISOString();
+
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO tracking_events (
+          id, email_id, recipient_id, link_id, event_type, event_timestamp,
+          event_classification, user_agent_family, proxy_provider, created_at
+        ) VALUES (?, ?, ?, NULL, 'read_receipt', ?, 'explicit_read_receipt', 'Delivery Confirmation', ?, ?)
+      `).run(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, sourceLabel, now);
+
+      db.prepare(`UPDATE recipients SET read_receipt_confirmed_at = COALESCE(read_receipt_confirmed_at, ?) WHERE id = ?`).run(
+        now,
+        recipient.id,
+      );
+    })();
+
+    res.json({ confirmed: true, recipientId: recipient.id, source: sourceLabel, timestamp: now });
+  });
+
+  // Explicit bounce / delivery failure recording per recipient
+  router.post('/emails/:id/bounce', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const emailId = String(req.params.id || '');
+    const body = (req.body || {}) as { recipientId?: string; reason?: string };
+    const email = db
+      .prepare('SELECT id, subject FROM tracked_emails WHERE id = ? AND user_id = ?')
+      .get(emailId, user.uid) as { id: string; subject: string } | undefined;
+
+    if (!email) {
+      res.status(404).json({ error: 'Tracked email not found' });
+      return;
+    }
+
+    const recipient = body.recipientId
+      ? (db
+          .prepare('SELECT id, recipient_email FROM recipients WHERE id = ? AND email_id = ?')
+          .get(String(body.recipientId), emailId) as { id: string; recipient_email: string } | undefined)
+      : (db
+          .prepare('SELECT id, recipient_email FROM recipients WHERE email_id = ? ORDER BY created_at ASC LIMIT 1')
+          .get(emailId) as { id: string; recipient_email: string } | undefined);
+
+    if (!recipient) {
+      res.status(404).json({ error: 'No recipient found for email' });
+      return;
+    }
+
+    const reasonLabel =
+      typeof body.reason === 'string' && body.reason.trim()
+        ? body.reason.trim().slice(0, 120)
+        : 'SMTP Bounce / Delivery Failure';
+    const now = new Date().toISOString();
+
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO tracking_events (
+          id, email_id, recipient_id, link_id, event_type, event_timestamp,
+          event_classification, user_agent_family, proxy_provider, created_at
+        ) VALUES (?, ?, ?, NULL, 'bounce', ?, 'delivery_failure', 'Mail Delivery Subsystem', ?, ?)
+      `).run(`evt_${crypto.randomUUID()}`, emailId, recipient.id, now, reasonLabel, now);
+
+      const counts = db
+        .prepare(`
+          SELECT
+            COUNT(*) AS total_recipients,
+            SUM(CASE WHEN EXISTS (
+              SELECT 1 FROM tracking_events ev WHERE ev.recipient_id = r.id AND ev.event_type = 'bounce'
+            ) THEN 1 ELSE 0 END) AS bounced_recipients
+          FROM recipients r
+          WHERE r.email_id = ?
+        `)
+        .get(emailId) as { total_recipients: number; bounced_recipients: number };
+
+      if (counts.total_recipients > 0 && counts.bounced_recipients >= counts.total_recipients) {
+        db.prepare(`UPDATE tracked_emails SET status = 'Bounced' WHERE id = ?`).run(emailId);
+      }
+    })();
+
+    createNotificationIfAllowed({
+      userId: user.uid,
+      emailId,
+      eventType: 'tracking_issue',
+      title: 'Delivery Bounce Recorded',
+      message: `MailPulse: Delivery failure recorded for ${recipient.recipient_email} on "${email.subject}".`,
+      dedupeKey: `bounce:${emailId}:${recipient.id}`,
+    });
+
+    res.json({ bounced: true, recipientId: recipient.id, reason: reasonLabel, timestamp: now });
   });
 
   // Revoke tracking for an email or delete record

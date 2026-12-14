@@ -10,6 +10,12 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowUpRight, MailPlus, Search } from 'lucide-react';
+import {
+  deriveEmailStatus,
+  deriveRecipientStatus,
+  type CanonicalEmailStatus,
+} from '../../shared/emailStatus.ts';
+import { EmailStatusIndicator } from './EmailStatusIndicator.tsx';
 import type {
   AnalyticsOverview,
   DailyActivityPoint,
@@ -136,6 +142,7 @@ export function OverviewView({
           >
             <option value="all">All Statuses</option>
             <option value="Sent">Sent</option>
+            <option value="Delivery Confirmed">Delivery Confirmed</option>
             <option value="Open Signal Detected">Open Signal Detected</option>
             <option value="Link Clicked">Link Clicked</option>
             <option value="No Open Signal">No Open Signal</option>
@@ -300,33 +307,90 @@ export function OverviewView({
             </div>
           ) : (
             <div className="divide-y divide-slate-800/70">
-              {emails.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectEmail(item.id)}
-                  className="w-full py-3 flex items-center justify-between gap-4 text-left hover:bg-slate-900/50 px-2 rounded-lg transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-white truncate">{item.subject}</div>
-                    <div className="text-xs text-slate-400 truncate mt-0.5">
-                      <span>{item.recipients_csv || 'No recipient'}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="capitalize">{item.provider}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="font-mono tabular-nums">
-                        {new Date(item.sent_at).toLocaleString()}
-                      </span>
+              {emails.slice(0, 6).map((item) => {
+                const canonicalStatus = deriveEmailStatus(item);
+                const recipients = item.recipients || [];
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => onSelectEmail(item.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectEmail(item.id);
+                      }
+                    }}
+                    className="w-full py-3 flex items-center justify-between gap-4 text-left hover:bg-slate-900/50 px-2 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-white truncate">{item.subject}</div>
+                      <div className="text-xs text-slate-400 truncate mt-0.5">
+                        <span>{item.recipients_csv || 'No recipient'}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="capitalize">{item.provider}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono tabular-nums">
+                          {new Date(item.sent_at).toLocaleString()}
+                        </span>
+                      </div>
+                      {recipients.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-2.5 mt-1.5" onClick={(e) => e.stopPropagation()}>
+                          {recipients.slice(0, 4).map((rec) => (
+                            <span
+                              key={rec.id}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                            >
+                              <EmailStatusIndicator
+                                status={deriveRecipientStatus(rec, {
+                                  tracking_enabled: item.tracking_enabled,
+                                  revoked_at: item.revoked_at,
+                                  status: item.status,
+                                })}
+                                size="sm"
+                                recipientEmail={rec.recipient_email}
+                                automatedCount={rec.automated_requests}
+                                estimatedHumanCount={rec.estimated_human_opens}
+                                clickCount={rec.click_count}
+                                lastEventAt={rec.last_open_at || rec.read_receipt_confirmed_at || rec.bounced_at}
+                                deliverySource={rec.delivery_source}
+                              />
+                              <span className="truncate max-w-[120px]">{rec.recipient_email.split('@')[0]}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <EmailStatusIndicator
+                        status={canonicalStatus}
+                        size="md"
+                        showLabel
+                        automatedCount={item.automated_requests}
+                        estimatedHumanCount={item.estimated_human_opens}
+                        clickCount={item.click_events}
+                        lastEventAt={item.last_open_at || item.sent_at}
+                        deliverySource={item.delivery_source}
+                        recipients={recipients}
+                        emailMeta={{
+                          tracking_enabled: item.tracking_enabled,
+                          revoked_at: item.revoked_at,
+                          status: item.status,
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onSelectEmail(item.id)}
+                        aria-label={`Open details for ${item.subject}`}
+                        className="text-slate-500 hover:text-slate-300"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-xs font-medium text-slate-300 whitespace-nowrap">
-                      {item.status}
-                    </span>
-                    <ArrowUpRight className="w-4 h-4 text-slate-500" />
-                  </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -334,7 +398,7 @@ export function OverviewView({
         <div className="xl:col-span-5 p-5 rounded-xl bg-[#0D1322] border border-slate-800/90 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-white">Recent Recipient Activity</h2>
-            <p className="text-xs text-slate-400">Latest pixel signals, proxy fetches, and link clicks</p>
+            <p className="text-xs text-slate-400">Latest pixel signals, delivery receipts, and link clicks</p>
           </div>
 
           {recentEvents.length === 0 ? (
@@ -343,32 +407,60 @@ export function OverviewView({
             </div>
           ) : (
             <div className="divide-y divide-slate-800/70">
-              {recentEvents.slice(0, 6).map((evt) => (
-                <div key={evt.id} className="py-3 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-200 truncate">
-                      {evt.recipient_email}
+              {recentEvents.slice(0, 6).map((evt) => {
+                const evtStatus: CanonicalEmailStatus =
+                  evt.event_type === 'link_click'
+                    ? 'link_clicked'
+                    : evt.event_type === 'read_receipt'
+                      ? 'delivery_confirmed'
+                      : evt.event_type === 'bounce'
+                        ? 'bounced'
+                        : evt.event_type === 'tracking_issue'
+                          ? 'tracking_unavailable'
+                          : 'open_signal_detected';
+
+                return (
+                  <div key={evt.id} className="py-3 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="mt-1 shrink-0">
+                        <EmailStatusIndicator
+                          status={evtStatus}
+                          size="sm"
+                          recipientEmail={evt.recipient_email}
+                          lastEventAt={evt.event_timestamp}
+                          deliverySource={evt.proxy_provider}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-slate-200 truncate">
+                          {evt.recipient_email}
+                        </div>
+                        <div className="text-xs text-slate-400 truncate mt-0.5">
+                          {evt.event_type === 'link_click'
+                            ? evt.event_classification === 'security_scanner_suspected'
+                              ? `Security scanner click check (${evt.proxy_provider || 'Automated'})`
+                              : 'Tracked link click'
+                            : evt.event_type === 'bounce'
+                              ? `Bounced (${evt.proxy_provider || 'Delivery failure'})`
+                              : evt.event_classification === 'possible_proxy_or_prefetch'
+                                ? `Possible proxy/prefetch (${evt.proxy_provider || 'Automated'})`
+                                : evt.event_type === 'read_receipt'
+                                  ? `Confirmed receipt (${evt.proxy_provider || 'Explicit'})`
+                                  : 'Pixel open signal'}
+                          {' · '}
+                          {evt.subject || 'Email'}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-400 truncate mt-0.5">
-                      {evt.event_type === 'link_click'
-                        ? 'Tracked link click'
-                        : evt.event_classification === 'possible_proxy_or_prefetch'
-                          ? `Possible proxy/prefetch (${evt.proxy_provider || 'Automated'})`
-                          : evt.event_type === 'read_receipt'
-                            ? 'Confirmed read receipt'
-                            : 'Pixel open signal'}
-                      {' · '}
-                      {evt.subject || 'Email'}
-                    </div>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                      {new Date(evt.event_timestamp).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
                   </div>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
-                    {new Date(evt.event_timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

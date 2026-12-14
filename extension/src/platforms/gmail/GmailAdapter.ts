@@ -1,14 +1,18 @@
 import {
+  clearSentBadges,
   extractEmailsFromText,
   injectPixelIntoEditor,
+  matchTrackedEmailForRow,
   queryAllMatches,
   queryFirstMatch,
   removePixelFromEditor,
   restoreEditorLinks,
   rewriteEditorLinks,
+  upsertSentBadgeInRow,
   type ComposeContext,
   type EmailPlatformAdapter,
 } from '../baseAdapter.ts';
+import type { ExtensionTrackedEmailSummary } from '../../types/mailpulse.ts';
 
 const COMPOSE_SELECTORS = [
   'div[role="dialog"]',
@@ -253,5 +257,42 @@ export class GmailAdapter implements EmailPlatformAdapter {
       window.removeEventListener('hashchange', listener);
       window.removeEventListener('popstate', listener);
     };
+  }
+
+  public isSentFolderView(): boolean {
+    const hash = window.location.hash.toLowerCase();
+    if (hash.includes('#sent') || hash.includes('in%3asent') || hash.includes('in:sent')) {
+      return true;
+    }
+    const activeNav = document.querySelector<HTMLElement>(
+      'div[role="navigation"] .nZ a[href*="#sent"], div[role="navigation"] [aria-current="page"][data-tooltip="Sent"], div[role="navigation"] .ain a[href*="#sent"]',
+    );
+    return Boolean(activeNav);
+  }
+
+  public annotateSentFolderRows(emails: ExtensionTrackedEmailSummary[]): number {
+    if (!this.isSentFolderView()) {
+      clearSentBadges(document);
+      return 0;
+    }
+
+    const rows = document.querySelectorAll<HTMLElement>('div[role="main"] tr.zA');
+    let annotated = 0;
+
+    rows.forEach((row) => {
+      const subjectEl = row.querySelector<HTMLElement>('span.bog, span.bqe');
+      if (!subjectEl) return;
+      const subjectText = subjectEl.textContent?.trim() || '';
+      const matched = matchTrackedEmailForRow(emails, subjectText, row.textContent || '', 'gmail');
+      if (!matched) return;
+
+      const anchorParent = (subjectEl.closest('.y6') as HTMLElement) || subjectEl.parentElement;
+      if (!anchorParent) return;
+      const beforeEl = anchorParent === subjectEl.parentElement ? subjectEl : subjectEl.closest('.y6 > *') || anchorParent.firstChild;
+      upsertSentBadgeInRow(row, anchorParent, beforeEl, matched);
+      annotated += 1;
+    });
+
+    return annotated;
   }
 }
